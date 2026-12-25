@@ -277,8 +277,12 @@ async function seedDefaultSongs() {
         s.queue.push(track.id);
         s.autoPicked.push(q);
         save();
-        if (!now && s.on) await next();
-        else broadcast();
+        if (!now && s.on) {
+          statusNote = '';
+          await next();
+        } else {
+          broadcast();
+        }
       } catch (e) {
         console.error('Başlangıç eseri indirilemedi:', q, e.message);
       }
@@ -349,6 +353,23 @@ async function discoverNewRegionalSong() {
   }
 }
 
+let refilling = false;
+async function ensureQueueBuffer(targetQueueSize = 6) {
+  if (refilling || seeding) return;
+  refilling = true;
+  try {
+    let tries = 0;
+    while (s.auto && s.queue.length < targetQueueSize && tries < 6) {
+      tries++;
+      const track = await discoverNewRegionalSong();
+      if (!track) break;
+      if (!now && s.on) await next();
+    }
+  } finally {
+    refilling = false;
+  }
+}
+
 async function works(t) {
   if (!t) return false;
   if (t.url.startsWith('/media/')) {
@@ -405,8 +426,8 @@ async function next(forced) {
     save();
     broadcast();
 
-    if (s.auto && s.queue.length < 2 && s.tracks.length < 60 && !seeding && !discovering) {
-      discoverNewRegionalSong();
+    if (s.auto && s.queue.length <= 3 && !seeding && !discovering) {
+      ensureQueueBuffer(6);
     }
   } finally {
     busy = false;
