@@ -451,15 +451,15 @@ footer {
   <div id="body"></div>
 </dialog>
 
+<audio id="music-el" playsinline webkit-playsinline preload="auto"></audio>
 <footer>Yapımcı: Alperen Kayasuyu / Tüm Hakları Saklıdır ©</footer>
 
 <script>
 const $ = q => document.querySelector(q);
-const music = new Audio(), voice = new Audio(), jingle = new Audio();
-for (const a of [music, voice, jingle]) {
+const music = $('#music-el'), voice = new Audio(), jingle = new Audio();
+for (const a of [voice, jingle]) {
   a.setAttribute('playsinline', '');
   a.setAttribute('webkit-playsinline', '');
-  a.crossOrigin = 'anonymous';
 }
 let audioCtx = null;
 function getAudioCtx() {
@@ -590,13 +590,17 @@ function sync() {
         if (!talking) $('#status').textContent = 'Canlı yayına bağlısınız';
         updateMediaSession();
       })
-      .catch(() => { $('#status').textContent = 'Sesi açmak için ekrana dokunun veya "Yayını Dinle" butonuna basın'; });
+      .catch(err => { $('#status').textContent = 'Ses başlatılamadı (' + (err?.name || 'kilit') + '). Ekrana dokunun veya tekrar basın.'; });
   }
 }
 
 music.onloadedmetadata = sync;
 music.oncanplay = sync;
-music.onerror = () => { delete music.dataset.id; };
+music.onerror = () => {
+  const code = music.error?.code || 0;
+  delete music.dataset.id;
+  if (on) $('#status').textContent = 'Ses formatı/bağlantı hatası (kod ' + code + '), yeniden deneniyor...';
+};
 music.onended = () => {
   if (st.now?.track?.id) {
     fetch('/api/ended', {
@@ -879,16 +883,24 @@ $('#play').onclick = () => {
     try { getAudioCtx(); } catch {}
     music.muted = false;
     music.volume = level();
-    // Mobil tarayıcılarda ses kilidini kullanıcı dokunuşu anında aç
-    for (const a of [voice, jingle]) {
-      a.src = SILENT_WAV;
-      a.play().then(() => a.pause()).catch(() => {});
-    }
-    if (!st.now) {
+    if (st.now) {
+      const trackKey = st.now.track.id + ':' + st.now.start;
+      if (music.dataset.id !== trackKey) {
+        music.dataset.id = trackKey;
+        music.src = st.now.track.url;
+      }
+      music.play()
+        .then(() => {
+          if (!talking) $('#status').textContent = 'Canlı yayına bağlısınız';
+          updateMediaSession();
+        })
+        .catch(err => {
+          $('#status').textContent = 'Ses başlatılamadı (' + (err?.name || 'kilit') + '). Tekrar dokunun.';
+        });
+    } else {
       music.src = SILENT_WAV;
       music.play().then(() => music.pause()).catch(() => {});
     }
-    sync();
   } else {
     $('#status').textContent = '';
     music.pause(); voice.pause(); jingle.pause();
