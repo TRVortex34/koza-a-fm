@@ -289,39 +289,43 @@ async function downloadYouTubeTrack(input, customTitle = '', customArtist = '') 
 }
 
 const DEFAULT_LOCAL_SONGS = [
-  'Burdur gurbet havası',
-  'Teke yöresi uzun hava',
-  'Neşet Ertaş bozlak',
+  'Hayri Dev uzun hava',
   'Özay Gönlüm uzun hava',
+  'Kadir Türen Burdur',
+  'Talip Özkan Ege',
+  'Ramazan Güngör gurbet havası',
   'Sümer Ezgü Burdur',
-  'Ege uzun hava',
-  'Muharrem Ertaş bozlak',
-  'Burdur zeybek',
-  'Hacı Taşan bozlak',
-  'Çekiç Ali bozlak'
+  'Hisarlı Ahmet uzun hava',
+  'Hamdi Özbay Muğla',
+  'Neşet Ertaş bozlak',
+  'Burdur mahalli uzun hava'
 ];
 
 const EXTRA_REGIONAL_POOL = [
-  'Burdur türküsü',
-  'Dirmil sipsi',
-  'Teke zortlatması',
-  'Ege zeybeği',
-  'Gurbet havası bağlama',
-  'Uzun hava bağlama',
-  'Bozlak uzun hava',
-  'Tolga Çandar Ege',
-  'Serenler zeybeği',
-  'Kerimoğlu zeybeği',
-  'Harmandalı zeybeği',
-  'Çökertme türküsü',
   'Hayri Dev cura',
-  'Denizli türküsü',
-  'Muğla türküsü',
-  'Isparta türküsü',
-  'Antalya türküsü',
-  'Afyon türküsü',
-  'Aydın zeybeği',
-  'Kırşehir bozlak'
+  'Özay Gönlüm Denizli',
+  'Kadir Türen gurbet havası',
+  'Ramazan Güngör cura',
+  'Talip Özkan zeybek',
+  'Tepeli Hasan Burdur',
+  'Ahmet Turgut Burdur',
+  'Hüseyin Demir Burdur',
+  'Salih Urhan Burdur',
+  'Ferhat Erdem sipsi',
+  'Hisarlı Ahmet Kütahya',
+  'Hamdi Özbay Fethiye',
+  'Tolga Çandar Muğla',
+  'Ali Çakar Aydın',
+  'Burdur gurbet havası',
+  'Teke yöresi uzun hava',
+  'Dirmil sipsi cura',
+  'Ege mahalli uzun hava',
+  'Denizli Acıpayam uzun hava',
+  'Muğla Fethiye gurbet havası',
+  'Muharrem Ertaş bozlak',
+  'Hacı Taşan bozlak',
+  'Çekiç Ali bozlak',
+  'Ege zeybek türküsü'
 ];
 
 async function seedDefaultSongs() {
@@ -372,10 +376,10 @@ async function discoverNewRegionalSong() {
     if (apiKey) {
       try {
         const prompt =
-          `Sen Burdur, Çavdır, Kozağaç ve Ege Yöresi halk müziği konusunda uzman bir radyo müzik direktörüsün.\n` +
-          `YouTube veya SoundCloud'da kolayca bulunabilecek, daha önce çalmadığımız YENİ ve GERÇEK bir Burdur / Teke / Ege yöresi UZUN HAVA, GURBET HAVASI veya BOZLAK eseri öner.\n` +
+          `Sen Burdur, Çavdır, Kozağaç, Teke ve Ege Yöresi halk müziği konusunda uzman bir radyo müzik direktörüsün.\n` +
+          `SoundCloud veya YouTube'da kolayca bulunabilecek, daha önce çalmadığımız YENİ ve GERÇEK bir Burdur veya Ege Bölgesi MAHALLİ SANATÇISINA (örn. Hayri Dev, Kadir Türen, Ramazan Güngör, Özay Gönlüm, Talip Özkan, Hisarlı Ahmet, Hamdi Özbay, Tepeli Hasan, Salih Urhan vb.) ait UZUN HAVA, GURBET HAVASI, TÜRKÜ veya BOZLAK öner.\n` +
           `Daha önce çalınanlar (bunları KESİNLİKLE tekrar önerme):\n${existingTitles.join(', ')}\n\n` +
-          `Sadece YouTube arama terimini tek satırda yaz (örnek: "Sümer Ezgü Yayla Yolları" veya "Burdur Dirmil Sipsi Havası"). Başka hiçbir açıklama yazma.`;
+          `Sadece 2-4 kelimelik net arama terimini tek satırda yaz (örnek: "Hayri Dev gurbet havası" veya "Kadir Türen Burdur"). Başka hiçbir açıklama yazma.`;
 
         const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`, {
           method: 'POST',
