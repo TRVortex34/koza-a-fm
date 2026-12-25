@@ -1,4 +1,4 @@
-const CACHE = 'kozagac-fm-shell-v1';
+const CACHE = 'kozagac-fm-shell-v2';
 const ASSETS = ['/', '/logo.svg', '/icon-192.png', '/icon-512.png', '/manifest.json'];
 
 self.addEventListener('install', e => {
