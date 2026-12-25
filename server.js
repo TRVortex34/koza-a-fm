@@ -173,24 +173,31 @@ async function downloadYouTubeTrack(input, customTitle = '', customArtist = '') 
   const baseArgs = [
     '--no-playlist',
     '--no-warnings',
-    '-f', 'bestaudio[ext=m4a]/bestaudio[ext=mp4]/bestaudio[ext=webm]/bestaudio/best',
-    '--max-filesize', '45M',
+    '--socket-timeout', '10',
+    '--concurrent-fragments', '4',
+    '-f', 'bestaudio[ext=m4a]/bestaudio[ext=mp3]/bestaudio/best',
+    '--max-filesize', '25M',
     '--print-json',
     '-o', outTpl
   ];
 
-  const cookieArgs = fs.existsSync(COOKIES_PATH) ? ['--cookies', COOKIES_PATH] : [];
+  const hasCookies = fs.existsSync(COOKIES_PATH);
+  const cookieArgs = hasCookies ? ['--cookies', COOKIES_PATH] : [];
 
-  // Önce YouTube (Android/TV istemcisi veya çerezlerle), bot engeli çıkarsa otomatik SoundCloud yedeği
+  // Çerez yoksa YouTube bot engelinde vakit kaybetmeden doğrudan SoundCloud'dan hızlı indir
   const attempts = isUrl
     ? [
         [...baseArgs, ...cookieArgs, '--extractor-args', 'youtube:player_client=android,tv_embedded', rawInput],
         [...baseArgs, ...cookieArgs, rawInput]
       ]
-    : [
-        [...baseArgs, ...cookieArgs, '--extractor-args', 'youtube:player_client=android,tv_embedded', `ytsearch1:${rawInput}`],
-        [...baseArgs, `scsearch1:${rawInput}`]
-      ];
+    : hasCookies
+      ? [
+          [...baseArgs, ...cookieArgs, '--extractor-args', 'youtube:player_client=android,tv_embedded', `ytsearch1:${rawInput}`],
+          [...baseArgs, `scsearch1:${rawInput}`]
+        ]
+      : [
+          [...baseArgs, `scsearch1:${rawInput}`]
+        ];
 
   let out = '';
   let lastErr = null;
