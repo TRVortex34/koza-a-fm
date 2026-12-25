@@ -1,0 +1,16 @@
+{
+  "name": "kozagac-fm",
+  "version": "3.0.0",
+  "description": "Kozağaç FM - Ortak Sunuculu Senkronize Resmi Yerel Radyo",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "msedge-tts": "^1.2.4",
+    "multer": "^2.0.2"
+  }
+}

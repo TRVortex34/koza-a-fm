@@ -1,0 +1,851 @@
+const express = require('express');
+const multer = require('multer');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { spawn } = require('child_process');
+const { MsEdgeTTS, OUTPUT_FORMAT } = require('msedge-tts');
+
+const DATA = process.env.DATA_DIR || path.join(__dirname, 'data');
+const UP = path.join(DATA, 'uploads');
+const BIN = path.join(DATA, 'bin');
+const DB = path.join(DATA, 'db.json');
+
+fs.mkdirSync(UP, { recursive: true });
+fs.mkdirSync(BIN, { recursive: true });
+
+const IS_WIN = process.platform === 'win32';
+const YTDLP_PATH = path.join(BIN, IS_WIN ? 'yt-dlp.exe' : 'yt-dlp');
+const YTDLP_URL = IS_WIN
+  ? 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe'
+  : 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux';
+
+let s = {
+  pass: '1507',
+  on: true,
+  offMsg: 'Yayınımıza kısa bir ara verdik. Çok yakında tekrar sizlerleyiz.',
+  ticker: 'Kozağaç FM — Burdur, Çavdır ve Kozağaç’ın Sesi • 7/24 Kesintisiz Canlı Yayın • Her Saat Başı Haber Bülteni ve Hava Durumu',
+  auto: true,
+  news: true,
+  voice: 'gemini:Kore',
+  geminiKey: '',
+  rate: 1,
+  vol: 1,
+  duck: 0.15,
+  requests: true,
+  logo: '/logo.svg',
+  jingle: '',
+  tracks: [],
+  queue: [],
+  inbox: [],
+  readNews: [],
+  autoPicked: [],
+  history: []
+};
+
+try {
+  Object.assign(s, JSON.parse(fs.readFileSync(DB, 'utf8')));
+  if (!Array.isArray(s.readNews)) s.readNews = [];
+  if (!Array.isArray(s.autoPicked)) s.autoPicked = [];
+  if (!Array.isArray(s.history)) s.history = [];
+} catch (e) {
+  if (e.code !== 'ENOENT') console.error('Veritabanı okunamadı:', e.message);
+}
+
+const save = () => {
+  try {
+    fs.writeFileSync(DB + '.tmp', JSON.stringify(s, null, 2));
+    fs.renameSync(DB + '.tmp', DB);
+  } catch (e) {
+    console.error('Veritabanı kaydedilemedi:', e.message);
+  }
+};
+
+const uid = () => crypto.randomBytes(6).toString('hex');
+let now = null;
+let ann = null;
+let busy = false;
+let seeding = false;
+let discovering = false;
+let lastHour = '';
+let statusNote = '';
+let likes = 0;
+let likedIps = new Set();
+let weatherCache = { at: 0, data: null };
+
+const clients = new Set();
+
+function pub() {
+  const upcoming = s.queue
+    .map(id => s.tracks.find(t => t.id === id))
+    .filter(Boolean)
+    .slice(0, 6)
+    .map(t => ({ id: t.id, title: t.title, artist: t.artist, dur: t.dur }));
+
+  return {
+    time: Date.now(),
+    listeners: clients.size,
+    on: s.on,
+    offMsg: s.offMsg,
+    ticker: s.ticker,
+    requests: s.requests,
+    news: s.news,
+    logo: s.logo,
+    jingle: s.jingle,
+    vol: s.vol,
+    rate: s.rate,
+    duck: s.duck,
+    seeding,
+    statusNote,
+    likes,
+    weather: weatherCache.data,
+    upcoming,
+    history: (s.history || []).slice(0, 6),
+    now: s.on ? now : null,
+    ann: s.on && ann && Date.now() - ann.at < 120000 ? { id: ann.id, text: ann.text, at: ann.at } : null
+  };
+}
+
+function broadcast() {
+  const payload = `data: ${JSON.stringify(pub())}\n\n`;
+  for (const res of clients) {
+    try { res.write(payload); } catch {}
+  }
+}
+
+let ytdlpReady = null;
+async function ensureYtDlp() {
+  if (fs.existsSync(YTDLP_PATH) && fs.statSync(YTDLP_PATH).size > 1000000) {
+    return YTDLP_PATH;
+  }
+  if (!ytdlpReady) {
+    ytdlpReady = (async () => {
+      console.log('Ses motoru (yt-dlp) indiriliyor, lütfen bekleyin...');
+      statusNote = 'Ses motoru hazırlanıyor...';
+      broadcast();
+      const res = await fetch(YTDLP_URL, { redirect: 'follow' });
+      if (!res.ok) throw new Error('yt-dlp indirilemedi: ' + res.status);
+      const buf = Buffer.from(await res.arrayBuffer());
+      fs.writeFileSync(YTDLP_PATH, buf);
+      if (!IS_WIN) fs.chmodSync(YTDLP_PATH, 0o755);
+      console.log('Ses motoru hazır!');
+      statusNote = '';
+      broadcast();
+      return YTDLP_PATH;
+    })().catch(e => {
+      ytdlpReady = null;
+      statusNote = '';
+      broadcast();
+      throw e;
+    });
+  }
+  return ytdlpReady;
+}
+
+function runYtDlp(args) {
+  return new Promise((resolve, reject) => {
+    const p = spawn(YTDLP_PATH, args, { windowsHide: true });
+    let out = '', err = '';
+    p.stdout.on('data', d => out += d.toString('utf8'));
+    p.stderr.on('data', d => err += d.toString('utf8'));
+    p.on('error', reject);
+    p.on('close', code => {
+      if (code === 0) resolve(out);
+      else reject(new Error(err.trim() || `yt-dlp çıkış kodu: ${code}`));
+    });
+  });
+}
+
+async function downloadYouTubeTrack(input, customTitle = '', customArtist = '') {
+  await ensureYtDlp();
+  const isUrl = /^https?:\/\//i.test(input.trim());
+  const target = isUrl ? input.trim() : `ytsearch1:${input.trim()}`;
+  const id = uid();
+  const outTpl = path.join(UP, `${id}.%(ext)s`);
+
+  const args = [
+    '--no-playlist',
+    '--no-warnings',
+    '-f', 'bestaudio[ext=m4a]/bestaudio[ext=mp4]/bestaudio[ext=webm]/bestaudio',
+    '--max-filesize', '45M',
+    '--print-json',
+    '-o', outTpl,
+    target
+  ];
+
+  const out = await runYtDlp(args);
+  const lines = out.trim().split(/\r?\n/).filter(Boolean);
+  const info = JSON.parse(lines[lines.length - 1]);
+
+  const files = fs.readdirSync(UP).filter(f => f.startsWith(id + '.'));
+  if (!files.length) throw new Error('Ses dosyası oluşturulamadı.');
+  const filename = files[0];
+
+  return {
+    id,
+    type: 'file',
+    url: '/media/' + filename,
+    title: customTitle.trim() || info.title || 'Kozağaç FM Eseri',
+    artist: customArtist.trim() || info.uploader || info.channel || 'Burdur / Teke Yöresi',
+    dur: Math.round(Number(info.duration) || 0),
+    local: true
+  };
+}
+
+const DEFAULT_LOCAL_SONGS = [
+  'Serenler Zeybeği Burdur türküsü',
+  'Teke Zortlatması cura Burdur',
+  'Dirmilcikden Gider Yaylanın Yolu Burdur türküsü',
+  'Yayla Yollarında Yürüyüp Gelir Burdur türküsü',
+  'Kezban Yenge Burdur türküsü',
+  'Avşar Beyleri Burdur türküsü',
+  'Al Yazmam Dalda Kaldı Burdur türküsü',
+  'On İkidir Şu Burdurun Dermeni',
+  'Sipsi ile Teke Yöresi Oyun Havası',
+  'Çavdır Kozağaç Teke Yöresi Cura Zeybeği'
+];
+
+const EXTRA_REGIONAL_POOL = [
+  'Burdur Gölü Kenarında türküsü',
+  'Gökçen Efem Burdur Teke Yöresi',
+  'Hadi Gari Sen De Gel Burdur türküsü',
+  'Koca Arap Zeybeği Teke Yöresi',
+  'Fethiye Dirmil Teke Zortlatması',
+  'Hayri Dev çam düdüğü cura Teke Yöresi',
+  'Sümer Ezgü Burdur türküleri',
+  'Özay Gönlüm Denizli Ege türküleri',
+  'Isparta Evlerinin Önü Mersin türküsü',
+  'Antalya Korkuteli Yayla Türküleri',
+  'Acıpayam Dirmil Sipsi Oyun Havası',
+  'Cemilemin Gezdiği Dağlar Meşeli türküsü',
+  'Harmandalı Zeybeği',
+  'Kerimoğlu Zeybeği Muğla türküsü',
+  'Çökertme türküsü',
+  'Yüksek Yüksek Tepelere',
+  'Sarı Zeybek türküsü',
+  'Karanfil Oylum Oylum türküsü',
+  'Burdur İbecik Zeybeği',
+  'Teke Yöresi Boğaz Havası'
+];
+
+async function seedDefaultSongs() {
+  if (seeding) return;
+  seeding = true;
+  statusNote = 'Burdur ve Teke Yöresi başlangıç arşivi (10 eser) hazırlanıyor...';
+  broadcast();
+  try {
+    await ensureYtDlp();
+    for (let i = 0; i < DEFAULT_LOCAL_SONGS.length; i++) {
+      const q = DEFAULT_LOCAL_SONGS[i];
+      if (s.autoPicked.includes(q)) continue;
+      try {
+        statusNote = `Yöre arşivi hazırlanıyor (${i + 1}/${DEFAULT_LOCAL_SONGS.length})...`;
+        broadcast();
+        const track = await downloadYouTubeTrack(q);
+        s.tracks.push(track);
+        s.queue.push(track.id);
+        s.autoPicked.push(q);
+        save();
+        if (!now && s.on) await next();
+        else broadcast();
+      } catch (e) {
+        console.error('Başlangıç eseri indirilemedi:', q, e.message);
+      }
+    }
+  } catch (e) {
+    console.error('Otomatik arşiv doldurma hatası:', e.message);
+  } finally {
+    seeding = false;
+    statusNote = '';
+    broadcast();
+  }
+}
+
+async function discoverNewRegionalSong() {
+  if (discovering || seeding) return null;
+  discovering = true;
+  try {
+    const apiKey = (s.geminiKey || process.env.GEMINI_API_KEY || '').trim();
+    const existingTitles = s.tracks.map(t => t.title).slice(-40);
+    let query = '';
+
+    if (apiKey) {
+      try {
+        const prompt =
+          `Sen Burdur, Çavdır, Kozağaç ve Teke Yöresi halk müziği konusunda uzman bir radyo müzik direktörüsün.\n` +
+          `YouTube'da kolayca bulunabilecek, daha önce çalmadığımız YENİ ve GERÇEK bir Burdur / Çavdır / Teke Yöresi / Akdeniz / Ege türküsü, cura, sipsi veya zeybek eseri öner.\n` +
+          `Daha önce çalınanlar (bunları KESİNLİKLE tekrar önerme):\n${existingTitles.join(', ')}\n\n` +
+          `Sadece YouTube arama terimini tek satırda yaz (örnek: "Sümer Ezgü Yayla Yolları" veya "Burdur Dirmil Sipsi Havası"). Başka hiçbir açıklama yazma.`;
+
+        const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
+          signal: AbortSignal.timeout(10000)
+        });
+        if (r.ok) {
+          const j = await r.json();
+          const cand = j?.candidates?.[0]?.content?.parts?.[0]?.text?.trim().replace(/["'*\n\r]/g, '');
+          if (cand && cand.length > 3 && cand.length < 90) query = cand;
+        }
+      } catch (e) {
+        console.error('Yeni şarkı seçimi hatası:', e.message);
+      }
+    }
+
+    if (!query) {
+      const remaining = EXTRA_REGIONAL_POOL.filter(q => !s.autoPicked.includes(q));
+      if (remaining.length) {
+        query = remaining[Math.floor(Math.random() * remaining.length)];
+      }
+    }
+
+    if (!query) return null;
+
+    const track = await downloadYouTubeTrack(query);
+    s.tracks.push(track);
+    s.queue.push(track.id);
+    s.autoPicked.push(query);
+    if (s.autoPicked.length > 100) s.autoPicked = s.autoPicked.slice(-100);
+    save();
+    broadcast();
+    return track;
+  } catch (e) {
+    console.error('Yeni yöre eseri indirilemedi:', e.message);
+    return null;
+  } finally {
+    discovering = false;
+  }
+}
+
+async function works(t) {
+  if (!t) return false;
+  if (t.url.startsWith('/media/')) {
+    return fs.existsSync(path.join(UP, path.basename(t.url)));
+  }
+  try {
+    const r = await fetch(t.url, { headers: { Range: 'bytes=0-1' }, signal: AbortSignal.timeout(6000) });
+    r.body?.cancel();
+    return r.ok && /audio|mpeg|ogg|aac|wav|mp4|webm|octet/i.test(r.headers.get('content-type') || '');
+  } catch {
+    return false;
+  }
+}
+
+async function next(forced) {
+  if (busy) return;
+  busy = true;
+  try {
+    const prevTrack = now?.track || null;
+    const last = prevTrack?.id;
+    let t = null;
+    now = null;
+    for (let i = 0; i < 15 && !t; i++) {
+      let c = forced || s.tracks.find(x => x.id === s.queue.shift());
+      forced = null;
+      if (!c && s.auto) {
+        let p = s.tracks.filter(x => x.local);
+        if (!p.length) p = s.tracks;
+        if (p.length > 1) p = p.filter(x => x.id !== last);
+        c = p[Math.floor(Math.random() * p.length)];
+      }
+      if (c && await works(c)) t = c;
+    }
+    if (prevTrack && (!t || prevTrack.id !== t.id)) {
+      s.history = [{ title: prevTrack.title, artist: prevTrack.artist, at: Date.now() }, ...(s.history || [])].slice(0, 12);
+    }
+    if (t) {
+      now = { track: t, start: Date.now() };
+      likes = 0;
+      likedIps.clear();
+    }
+    save();
+    broadcast();
+
+    if (s.auto && s.queue.length < 2 && s.tracks.length < 60 && !seeding && !discovering) {
+      discoverNewRegionalSong();
+    }
+  } finally {
+    busy = false;
+  }
+}
+
+function normTitle(str) {
+  return String(str || '').toLowerCase().replace(/[^a-zçğıöşü0-9]/g, '').slice(0, 60);
+}
+
+async function headlines(q, limitCount = 8) {
+  const u = 'https://news.google.com/rss' + (q ? '/search?q=' + encodeURIComponent(q + ' when:2d') + '&' : '?') + 'hl=tr&gl=TR&ceid=TR:tr';
+  try {
+    const x = await (await fetch(u, { signal: AbortSignal.timeout(8000) })).text();
+    return [...x.matchAll(/<item>[\s\S]*?<title>([\s\S]*?)<\/title>/g)]
+      .slice(0, limitCount)
+      .map(m => m[1]
+        .replace(/<!\[CDATA\[|\]\]>/g, '')
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;|&apos;/g, "'")
+        .replace(/&amp;/g, '&')
+        .replace(/\s*[-–—|]\s*[^-–—|]+$/, '')
+        .trim());
+  } catch {
+    return [];
+  }
+}
+
+function wmoText(code) {
+  if (code === 0) return 'açık ve güneşli';
+  if (code <= 2) return 'az bulutlu';
+  if (code === 3) return 'çok bulutlu';
+  if (code <= 48) return 'sisli ve puslu';
+  if (code <= 57) return 'hafif çiseleyen yağışlı';
+  if (code <= 67) return 'yağmurlu';
+  if (code <= 77) return 'kar yağışlı';
+  if (code <= 82) return 'sağanak yağışlı';
+  if (code <= 86) return 'kar sağanaklı';
+  return 'gök gürültülü sağanak yağışlı';
+}
+
+function wmoIcon(code) {
+  if (code === 0) return '☀️';
+  if (code <= 2) return '🌤️';
+  if (code === 3) return '☁️';
+  if (code <= 48) return '🌫️';
+  if (code <= 67) return '🌧️';
+  if (code <= 77) return '❄️';
+  if (code <= 86) return '🌦️';
+  return '⛈️';
+}
+
+async function refreshWeather(force = false) {
+  if (!force && weatherCache.data && Date.now() - weatherCache.at < 15 * 60 * 1000) {
+    return weatherCache.data;
+  }
+  try {
+    const [kozagacRes, burdurRes] = await Promise.all([
+      fetch('https://api.open-meteo.com/v1/forecast?latitude=37.16&longitude=29.69&current=temperature_2m,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min,weather_code&timezone=Europe%2FIstanbul&forecast_days=2', { signal: AbortSignal.timeout(7000) }),
+      fetch('https://api.open-meteo.com/v1/forecast?latitude=37.72&longitude=30.29&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min&timezone=Europe%2FIstanbul&forecast_days=2', { signal: AbortSignal.timeout(7000) })
+    ]);
+    const k = await kozagacRes.json();
+    const b = await burdurRes.json();
+
+    const data = {
+      kozagac: {
+        temp: Math.round(k.current.temperature_2m),
+        sky: wmoText(k.current.weather_code),
+        icon: wmoIcon(k.current.weather_code),
+        wind: Math.round(k.current.wind_speed_10m),
+        max: Math.round(k.daily.temperature_2m_max[0]),
+        min: Math.round(k.daily.temperature_2m_min[0]),
+        tomSky: wmoText(k.daily.weather_code[1]),
+        tomMax: Math.round(k.daily.temperature_2m_max[1]),
+        tomMin: Math.round(k.daily.temperature_2m_min[1])
+      },
+      burdur: {
+        temp: Math.round(b.current.temperature_2m),
+        sky: wmoText(b.current.weather_code),
+        icon: wmoIcon(b.current.weather_code),
+        max: Math.round(b.daily.temperature_2m_max[0]),
+        min: Math.round(b.daily.temperature_2m_min[0])
+      }
+    };
+    weatherCache = { at: Date.now(), data };
+    broadcast();
+    return data;
+  } catch {
+    return weatherCache.data;
+  }
+}
+
+async function fetchWeatherScript() {
+  const w = await refreshWeather(true);
+  if (!w) {
+    return 'Şimdi hava durumu. Kozağaç, Çavdır ve Burdur çevresinde mevsim normallerinde bir hava bekleniyor.';
+  }
+  const k = w.kozagac, b = w.burdur;
+  return (
+    `Şimdi ise hava durumu. ` +
+    `Kozağaç ve Çavdır çevresinde hava şu an ${k.sky}, sıcaklık ${k.temp} derece, rüzgar saatte ${k.wind} kilometre hızla esiyor. ` +
+    `Gün içinde en yüksek sıcaklık ${k.max}, gece en düşük ${k.min} derece bekleniyor. ` +
+    `Burdur il merkezinde ise hava ${b.sky}, sıcaklık ${b.temp} derece; gün içinde en yüksek ${b.max}, en düşük ${b.min} derece ölçülecek. ` +
+    `Yarın Kozağaç ve Çavdır genelinde havanın ${k.tomSky}, sıcaklıkların en düşük ${k.tomMin}, en yüksek ${k.tomMax} derece civarında seyretmesi öngörülüyor.`
+  );
+}
+
+function announce(text) {
+  ann = { id: uid(), text, at: Date.now(), audio: null };
+  broadcast();
+}
+
+async function bulletin() {
+  const seen = new Set();
+  const prevRead = new Set(s.readNews || []);
+  const trTime = new Date(Date.now() + 3 * 3600 * 1000);
+  const hh = String(trTime.getUTCHours()).padStart(2, '0');
+
+  const freshPool = [];
+  const fallbackPool = [];
+
+  for (const [region, q, cnt] of [
+    ['Burdur ve Çavdır', 'Burdur OR Çavdır OR Kozağaç', 8],
+    ['Türkiye', '', 12]
+  ]) {
+    const list = await headlines(q, cnt);
+    for (const item of list) {
+      const key = normTitle(item);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      if (prevRead.has(key)) fallbackPool.push({ region, title: item, key });
+      else freshPool.push({ region, title: item, key });
+    }
+  }
+
+  const candidates = freshPool.length >= 4 ? freshPool.slice(0, 14) : [...freshPool, ...fallbackPool].slice(0, 14);
+  const weatherText = await fetchWeatherScript();
+  const apiKey = (s.geminiKey || process.env.GEMINI_API_KEY || '').trim();
+
+  let newsPart = '';
+  let pickedKeys = [];
+
+  if (apiKey && candidates.length) {
+    try {
+      const prompt =
+        `Sen TRT Radyo 1 ana haber editörü ve spikerisin.\n` +
+        `Aşağıdaki TAZE haber havuzundan en önemli ve birbirinden farklı 4-5 haberi (mümkünse 1-2 tanesi Burdur/Çavdır, gerisi Türkiye gündemi) kendin seç ve tam 1 dakikalık (yaklaşık 130-145 kelime) resmi, akıcı bir radyo haber bülteni yaz.\n` +
+        `KURALLAR:\n` +
+        `- Açılış cümlesi: "Kozağaç FM saat ${hh} haberleri." olsun.\n` +
+        `- ASLA gazete, ajans, site veya kaynak adı söyleme.\n` +
+        `- Madde işareti, yıldız veya başlık kullanma; sadece spikerin okuyacağı akıcı paragraf yaz.\n` +
+        `- Kapanış cümlesi yazma (hemen ardından hava durumu eklenecek).\n\n` +
+        `Taze Haber Havuzu:\n` +
+        candidates.map((c, idx) => `${idx + 1}. (${c.region}) ${c.title}`).join('\n');
+
+      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
+        signal: AbortSignal.timeout(12000)
+      });
+      if (r.ok) {
+        const j = await r.json();
+        const txt = j?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+        if (txt) {
+          newsPart = txt.replace(/[*#_]/g, '');
+          pickedKeys = candidates.slice(0, 6).map(c => c.key);
+        }
+      }
+    } catch (e) {
+      console.error('Haber metni düzenleme hatası:', e.message);
+    }
+  }
+
+  if (!newsPart) {
+    const selected = candidates.slice(0, 5);
+    pickedKeys = selected.map(c => c.key);
+    newsPart = `Kozağaç FM saat ${hh} haberleri. `;
+    if (selected.length) {
+      newsPart += selected.map(i => i.title.replace(/[.!?]+$/, '') + '.').join(' ');
+    } else {
+      newsPart += 'Yurt ve bölge gündeminde öne çıkan gelişmeleri aktarmaya devam ediyoruz.';
+    }
+  }
+
+  if (pickedKeys.length) {
+    s.readNews = [...new Set([...(s.readNews || []), ...pickedKeys])].slice(-60);
+    save();
+  }
+
+  const fullText = `${newsPart} ${weatherText} Kozağaç FM haber bülteni ve hava durumu sona erdi. İyi dinlemeler dileriz.`;
+  announce(fullText);
+}
+
+function pcmToWav(pcmBuf, sampleRate = 24000, channels = 1, bitDepth = 16) {
+  const header = Buffer.alloc(44);
+  const byteRate = sampleRate * channels * (bitDepth / 8);
+  const blockAlign = channels * (bitDepth / 8);
+  header.write('RIFF', 0);
+  header.writeUInt32LE(36 + pcmBuf.length, 4);
+  header.write('WAVE', 8);
+  header.write('fmt ', 12);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(channels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(bitDepth, 34);
+  header.write('data', 36);
+  header.writeUInt32LE(pcmBuf.length, 40);
+  return Buffer.concat([header, pcmBuf]);
+}
+
+async function geminiTts(text, voiceName, apiKey) {
+  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${encodeURIComponent(apiKey)}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      contents: [{ parts: [{ text: `TRT radyo haber spikeri gibi ciddi, akıcı ve doğal Türkçe diksiyonla oku:\n${text}` }] }],
+      generationConfig: {
+        responseModalities: ['AUDIO'],
+        speechConfig: {
+          voiceConfig: {
+            prebuiltVoiceConfig: { voiceName: voiceName || 'Kore' }
+          }
+        }
+      }
+    }),
+    signal: AbortSignal.timeout(30000)
+  });
+  if (!r.ok) throw new Error('Gemini TTS HTTP ' + r.status);
+  const j = await r.json();
+  const part = j?.candidates?.[0]?.content?.parts?.find(p => p.inlineData?.data);
+  if (!part) throw new Error('Gemini TTS ses verisi boş');
+  const raw = Buffer.from(part.inlineData.data, 'base64');
+  const mime = part.inlineData.mimeType || '';
+  if (/wav|mpeg|mp3|ogg/i.test(mime)) return { buf: raw, type: mime };
+  return { buf: pcmToWav(raw, 24000, 1, 16), type: 'audio/wav' };
+}
+
+async function edgeTts(text, voiceName) {
+  const engine = new MsEdgeTTS();
+  const v = /^tr-TR-\w+Neural$/.test(voiceName) ? voiceName : 'tr-TR-EmelNeural';
+  await engine.setMetadata(v, OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3);
+  const ratePct = Math.round(((s.rate || 1) - 1) * 100);
+  const rateStr = (ratePct >= 0 ? '+' : '') + ratePct + '%';
+  const { audioStream } = engine.toStream(text.replace(/[<>&]/g, ' '), { rate: rateStr });
+  const chunks = [];
+  for await (const chunk of audioStream) chunks.push(chunk);
+  return { buf: Buffer.concat(chunks), type: 'audio/mpeg' };
+}
+
+function tts(a) {
+  return (a.audio ||= (async () => {
+    const apiKey = (s.geminiKey || process.env.GEMINI_API_KEY || '').trim();
+    if (s.voice?.startsWith('gemini:') && apiKey) {
+      try {
+        return await geminiTts(a.text, s.voice.split(':')[1] || 'Kore', apiKey);
+      } catch (e) {
+        console.error('Gemini TTS yedeğe geçiyor:', e.message);
+      }
+    }
+    try {
+      return await edgeTts(a.text, s.voice);
+    } catch (e) {
+      console.error('Edge TTS hatası:', e.message);
+      return null;
+    }
+  })());
+}
+
+setInterval(() => {
+  if (!s.on) return;
+  if (!now) {
+    if (s.tracks.length > 0) next();
+  } else if (now.track.dur > 0 && Date.now() - now.start > (now.track.dur + 2) * 1000) {
+    next();
+  }
+  const trHour = new Date(Date.now() + 3 * 3600 * 1000);
+  const h = trHour.toISOString().slice(0, 13);
+  if (s.news && trHour.getUTCMinutes() === 0 && h !== lastHour) {
+    lastHour = h;
+    bulletin();
+  }
+}, 1000);
+
+setInterval(() => refreshWeather(false), 15 * 60 * 1000);
+
+const app = express();
+app.set('trust proxy', 1);
+app.use(express.json({ limit: '50kb' }));
+app.use(express.static(path.join(__dirname, 'public')));
+app.use('/media', express.static(UP, { acceptRanges: true }));
+
+app.get('/api/state', (req, res) => res.json(pub()));
+
+app.get('/api/events', (req, res) => {
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream',
+    'Cache-Control': 'no-cache',
+    'Connection': 'keep-alive'
+  });
+  clients.add(res);
+  res.write(`data: ${JSON.stringify(pub())}\n\n`);
+  broadcast();
+  const ping = setInterval(() => {
+    try { res.write(': ping\n\n'); } catch {}
+  }, 20000);
+  req.on('close', () => {
+    clearInterval(ping);
+    clients.delete(res);
+    broadcast();
+  });
+});
+
+app.get('/api/tts/:id', async (req, res) => {
+  const audio = ann?.id === req.params.id && await tts(ann);
+  if (audio?.buf) res.type(audio.type).send(audio.buf);
+  else res.sendStatus(404);
+});
+
+const hits = new Map();
+setInterval(() => hits.clear(), 600000);
+const limit = (k, n) => {
+  hits.set(k, (hits.get(k) || 0) + 1);
+  return hits.get(k) > n;
+};
+
+app.post('/api/like', (req, res) => {
+  if (!now) return res.json({ likes });
+  const key = req.ip + ':' + now.track.id;
+  if (!likedIps.has(key)) {
+    likedIps.add(key);
+    likes++;
+    broadcast();
+  }
+  res.json({ likes });
+});
+
+app.post('/api/request', (req, res) => {
+  const name = String(req.body.name || '').trim().slice(0, 40);
+  const text = String(req.body.text || '').trim().slice(0, 200);
+  if (!s.requests || !name || !text || s.inbox.length >= 100 || limit('r' + req.ip, 5)) {
+    return res.sendStatus(400);
+  }
+  s.inbox.push({ id: uid(), name, text, at: Date.now() });
+  save();
+  res.json({});
+});
+
+const auth = (req, res, nextFn) => {
+  if ((hits.get('p' + req.ip) || 0) >= 12) return res.sendStatus(429);
+  if (decodeURIComponent(req.get('x-pass') || '') !== s.pass) {
+    limit('p' + req.ip, 12);
+    return res.sendStatus(401);
+  }
+  nextFn();
+};
+
+const up = multer({
+  storage: multer.diskStorage({
+    destination: UP,
+    filename: (req, f, cb) => cb(null, uid() + path.extname(f.originalname).toLowerCase())
+  }),
+  limits: { fileSize: 60e6, files: 20 },
+  fileFilter: (req, f, cb) => cb(null, /\.(mp3|wav|ogg|m4a|webm|png|jpe?g)$/i.test(f.originalname))
+});
+
+app.post('/api/upload', auth, up.array('f'), (req, res) => {
+  const durs = JSON.parse(req.body.durs || '[]');
+  (req.files || []).forEach((f, i) => {
+    const url = '/media/' + f.filename;
+    const img = /\.(png|jpe?g)$/i.test(url);
+    if (req.body.kind === 'logo') {
+      if (img) s.logo = url;
+    } else if (img) {
+      return;
+    } else if (req.body.kind === 'jingle') {
+      s.jingle = url;
+    } else {
+      const id = uid();
+      s.tracks.push({
+        id,
+        type: 'file',
+        url,
+        dur: Math.round(+durs[i] || 0),
+        local: req.body.local !== '0',
+        artist: req.body.artist || 'Kozağaç FM Arşivi',
+        title: Buffer.from(f.originalname, 'latin1').toString('utf8').replace(/\.\w+$/, '')
+      });
+      s.queue.push(id);
+    }
+  });
+  save();
+  if (!now && s.on && s.tracks.length) next();
+  else broadcast();
+  res.json({});
+});
+
+app.post('/api/admin', auth, async (req, res) => {
+  const { a, id, v = {} } = req.body;
+  const t = s.tracks.find(x => x.id === id);
+
+  try {
+    if (a === 'set') {
+      for (const k of ['on', 'offMsg', 'ticker', 'auto', 'news', 'voice', 'geminiKey', 'rate', 'vol', 'duck', 'requests', 'pass']) {
+        if (k in v && typeof v[k] === typeof s[k]) {
+          if (k === 'pass' && !v[k]) continue;
+          s[k] = v[k];
+        }
+      }
+      broadcast();
+    }
+
+    if (a === 'add' && v.url) {
+      const raw = String(v.url).trim();
+      const isDirectAudio = /^https?:\/\/.+\.(mp3|wav|ogg|m4a)(\?.*)?$/i.test(raw);
+      if (isDirectAudio) {
+        const n = {
+          id: uid(),
+          type: 'url',
+          url: raw,
+          title: v.title?.trim() || 'Canlı Yayın',
+          artist: v.artist?.trim() || 'Kozağaç FM',
+          dur: Math.round(+v.dur || 0),
+          local: v.local !== false
+        };
+        if (!await works(n)) return res.status(422).json({ error: 'Bu adresten ses alınamadı.' });
+        s.tracks.push(n);
+        if (v.playNow) await next(n);
+        else s.queue.push(n.id);
+      } else {
+        const track = await downloadYouTubeTrack(raw, v.title || '', v.artist || '');
+        s.tracks.push(track);
+        if (v.playNow) await next(track);
+        else s.queue.push(track.id);
+      }
+    }
+
+    if (a === 'seed') seedDefaultSongs();
+    if (a === 'discover') await discoverNewRegionalSong();
+    if (a === 'skip') await next();
+    if (a === 'play' && t) await next(t);
+    if (a === 'queue' && t) s.queue.push(id);
+    if (a === 'unqueue') s.queue.splice(v.i, 1);
+    if (a === 'edit' && t) Object.assign(t, { title: String(v.title), artist: String(v.artist) });
+    if (a === 'delete') {
+      if (t && t.url.startsWith('/media/')) {
+        try { fs.unlinkSync(path.join(UP, path.basename(t.url))); } catch {}
+      }
+      s.tracks = s.tracks.filter(x => x !== t);
+      s.queue = s.queue.filter(x => x !== id);
+    }
+    if (a === 'news') await bulletin();
+    if (a === 'say' && v.text) announce(String(v.text).slice(0, 1500));
+    if (a === 'approve' || a === 'reject') {
+      const m = s.inbox.find(x => x.id === id);
+      if (m && a === 'approve') announce(`Dinleyicimiz ${m.name} yazıyor: ${m.text}`);
+      s.inbox = s.inbox.filter(x => x !== m);
+    }
+
+    save();
+    broadcast();
+    const { pass, ...rest } = s;
+    res.json({ ...rest, now, listeners: clients.size, seeding });
+  } catch (e) {
+    console.error('Admin işlem hatası:', e.message);
+    res.status(422).json({ error: e.message || 'İşlem başarısız.' });
+  }
+});
+
+const PORT = process.env.PORT || 3000;
+app.listen(PORT, () => {
+  console.log('==============================================');
+  console.log(`  KOZAGAC FM YAYINDA -> http://localhost:${PORT}`);
+  console.log('  Kurucu Sifresi: ' + s.pass);
+  console.log('==============================================');
+  refreshWeather(true);
+  if (s.tracks.length < 10) {
+    seedDefaultSongs();
+  } else if (s.on) {
+    next();
+  }
+});

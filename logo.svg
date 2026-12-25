@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 320" font-family="Segoe UI, Arial, sans-serif">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0ea5c6"/>
+      <stop offset="65%" stop-color="#7ee3f2"/>
+      <stop offset="100%" stop-color="#e8fbff"/>
+    </linearGradient>
+    <linearGradient id="greenBar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#136c34"/>
+      <stop offset="50%" stop-color="#1f8c46"/>
+      <stop offset="100%" stop-color="#136c34"/>
+    </linearGradient>
+    <clipPath id="circleClip">
+      <circle cx="160" cy="160" r="152"/>
+    </clipPath>
+  </defs>
+  <circle cx="160" cy="160" r="156" fill="#ffffff" stroke="#1f8c46" stroke-width="5"/>
+  <g clip-path="url(#circleClip)">
+    <rect width="320" height="320" fill="url(#sky)"/>
+    <!-- Ay-Yıldız -->
+    <circle cx="152" cy="48" r="20" fill="#ffffff"/>
+    <circle cx="159" cy="48" r="16" fill="#1cb3d1"/>
+    <polygon fill="#ffffff" points="178,38 180.8,44.8 188,45.2 182.4,49.8 184.2,57 178,53 171.8,57 173.6,49.8 168,45.2 175.2,44.8"/>
+    <!-- Mor Kilim Motifi (Kozağaç simgesi) -->
+    <g fill="none" stroke="#9e1286" stroke-width="11" stroke-linejoin="miter">
+      <path d="M90,95 L160,145 L230,95 L260,120 L215,155 L260,190 L230,215 L160,165 L90,215 L60,190 L105,155 L60,120 Z"/>
+      <path d="M122,155 L160,125 L198,155 L160,185 Z" stroke-width="7"/>
+    </g>
+    <!-- Merkezdeki Çınar/Koz Ağacı -->
+    <rect x="155" y="156" width="10" height="24" rx="2" fill="#5c3818"/>
+    <g fill="#1b6e32">
+      <ellipse cx="160" cy="146" rx="28" ry="13"/>
+      <circle cx="145" cy="142" r="11"/>
+      <circle cx="175" cy="142" r="11"/>
+      <circle cx="160" cy="136" r="13"/>
+    </g>
+    <!-- Sol Taraf: Teke Yöresi Curası (küçük tekne, kısa sap) -->
+    <g transform="translate(56,162) rotate(-32)">
+      <rect x="12" y="-3" width="32" height="5" rx="2" fill="#7c471b" stroke="#3b1f09" stroke-width="1.2"/>
+      <rect x="42" y="-5" width="9" height="9" rx="2" fill="#5c3210"/>
+      <circle cx="46" cy="-7" r="1.5" fill="#3b1f09"/>
+      <circle cx="49" cy="-7" r="1.5" fill="#3b1f09"/>
+      <circle cx="47" cy="6" r="1.5" fill="#3b1f09"/>
+      <ellipse cx="2" cy="0" rx="14" ry="10.5" fill="#d99a4e" stroke="#4a280d" stroke-width="1.5"/>
+      <circle cx="4" cy="0" r="2.8" fill="#4a280d"/>
+      <line x1="-10" y1="-1" x2="43" y2="-1" stroke="#fff8e7" stroke-width="0.8"/>
+      <line x1="-10" y1="1" x2="43" y2="1" stroke="#fff8e7" stroke-width="0.8"/>
+    </g>
+    <!-- Sağ Taraf: Teke Keçisi -->
+    <g transform="translate(230,144) scale(0.95)" fill="none" stroke="#1f2937" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M12,18 C6,2 16,-4 25,2"/>
+      <path d="M15,18 C13,4 22,-1 29,5"/>
+      <path d="M12,18 L6,23 L12,26 L16,24 L36,24 L42,20 L40,32 L36,42"/>
+      <path d="M16,24 L14,42"/>
+      <path d="M21,28 L20,42"/>
+      <path d="M33,29 L31,42"/>
+      <path d="M10,26 L9,31"/>
+    </g>
+    <!-- Alt Yeşil Şerit ve KOZAĞAÇ FM Yazısı -->
+    <rect x="0" y="222" width="320" height="98" fill="url(#greenBar)"/>
+    <line x1="0" y1="222" x2="320" y2="222" stroke="#ffffff" stroke-width="3"/>
+    <text x="160" y="262" text-anchor="middle" font-size="27" font-weight="800" letter-spacing="1.5" fill="#ffffff">KOZAĞAÇ FM</text>
+    <text x="160" y="284" text-anchor="middle" font-size="11.5" font-weight="600" letter-spacing="2" fill="#d4f7df">BURDUR • ÇAVDIR</text>
+  </g>
+</svg>

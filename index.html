@@ -1,0 +1,962 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#1f8c46">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Kozağaç FM">
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" type="image/png" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<title>Kozağaç FM — Burdur, Çavdır, Kozağaç’ın Sesi</title>
+<style>
+:root {
+  --bg: #0b1620;
+  --bg2: #10212e;
+  --card: #132838;
+  --card-border: rgba(126, 227, 242, 0.14);
+  --green: #1f8c46;
+  --green-bright: #28b45b;
+  --teal: #19b5c4;
+  --purple: #9e1286;
+  --text: #f0f7fa;
+  --muted: #9db6c4;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  background: radial-gradient(circle at top, #133246 0%, var(--bg) 62%);
+  color: var(--text);
+  min-height: 100vh;
+  padding-bottom: 68px;
+}
+
+header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 20px;
+  background: rgba(11, 22, 32, 0.9);
+  backdrop-filter: blur(10px);
+  border-bottom: 2px solid var(--green);
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  flex-wrap: wrap;
+}
+.brand { display: flex; align-items: center; gap: 11px; }
+.brand img {
+  width: 42px; height: 42px; border-radius: 50%; object-fit: cover;
+  border: 2px solid var(--green-bright);
+}
+.brand-text b { display: block; font-size: 1.08rem; letter-spacing: 0.4px; }
+.brand-text small { color: var(--muted); font-size: 0.76rem; }
+
+.header-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.live-pill {
+  display: inline-flex; align-items: center; gap: 7px;
+  background: rgba(40, 180, 91, 0.15);
+  border: 1px solid rgba(40, 180, 91, 0.45);
+  color: #6ef09c; padding: 5px 11px; border-radius: 99px;
+  font-size: 0.8rem; font-weight: 600;
+}
+.live-dot {
+  width: 8px; height: 8px; border-radius: 50%;
+  background: #28b45b; box-shadow: 0 0 8px #28b45b;
+  animation: pulse 1.6s infinite;
+}
+@keyframes pulse { 0%,100%{opacity:1;transform:scale(1)} 50%{opacity:.4;transform:scale(.8)} }
+
+.btn-outline {
+  background: transparent; color: var(--text);
+  border: 1px solid rgba(255,255,255,0.22);
+  padding: 7px 12px; border-radius: 8px; cursor: pointer;
+  font-size: 0.84rem; transition: .2s;
+}
+.btn-outline:hover { background: rgba(255,255,255,0.08); border-color: var(--teal); }
+.btn-install {
+  background: linear-gradient(135deg, #19b5c4, #1f8c46);
+  color: #fff; border: 0; padding: 7px 13px; border-radius: 8px;
+  cursor: pointer; font-size: 0.84rem; font-weight: 600;
+}
+
+#ticker-bar {
+  background: linear-gradient(90deg, #136c34, #1f8c46, #136c34);
+  color: #fff; padding: 8px 16px; text-align: center;
+  font-size: 0.88rem; font-weight: 500; letter-spacing: 0.2px;
+}
+
+/* Canlı Bilgi Şeridi (Hava Durumu + Saat + Haber Geri Sayım) */
+.info-strip {
+  max-width: 1040px;
+  margin: 18px auto 0;
+  padding: 0 18px;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+}
+@media (max-width: 760px) {
+  .info-strip { grid-template-columns: 1fr; }
+}
+.mini-card {
+  background: rgba(19, 40, 56, 0.85);
+  border: 1px solid var(--card-border);
+  border-radius: 13px;
+  padding: 11px 15px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.88rem;
+}
+.mini-card small { display: block; color: var(--muted); font-size: 0.74rem; }
+.mini-val { font-weight: 700; font-size: 1rem; color: #7ee3f2; }
+
+main {
+  max-width: 1040px;
+  margin: 18px auto 28px;
+  padding: 0 18px;
+  display: grid;
+  grid-template-columns: 1.35fr 1fr;
+  gap: 20px;
+  align-items: start;
+}
+@media (max-width: 820px) {
+  main { grid-template-columns: 1fr; }
+}
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--card-border);
+  border-radius: 18px;
+  padding: 24px 22px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.28);
+}
+
+.player-card { text-align: center; }
+.logo-ring {
+  width: 188px; height: 188px; margin: 0 auto 14px;
+  border-radius: 50%; padding: 6px;
+  background: linear-gradient(135deg, var(--teal), var(--purple), var(--green-bright));
+  box-shadow: 0 0 32px rgba(25, 181, 196, 0.22);
+}
+.logo-ring img {
+  width: 100%; height: 100%; border-radius: 50%;
+  object-fit: cover; background: #fff; display: block;
+}
+
+#eq {
+  height: 34px; display: flex; gap: 5px;
+  justify-content: center; align-items: flex-end; margin: 10px 0 12px;
+}
+#eq i {
+  width: 6px; height: 6px; border-radius: 4px;
+  background: linear-gradient(to top, var(--green-bright), var(--teal));
+  transition: height 0.2s;
+}
+.live #eq i { animation: eqAnim 0.72s infinite alternate ease-in-out; }
+#eq i:nth-child(2n) { animation-delay: -0.42s; }
+#eq i:nth-child(3n) { animation-delay: -0.22s; }
+#eq i:nth-child(5n) { animation-delay: -0.58s; }
+@keyframes eqAnim { from { height: 6px; } to { height: 34px; } }
+
+#title { margin: 0; font-size: 1.38rem; font-weight: 700; line-height: 1.3; }
+#artist { color: var(--muted); font-size: 0.96rem; margin-top: 5px; }
+#status { margin: 10px 0 12px; min-height: 22px; font-size: 0.86rem; color: #7ee3f2; font-weight: 600; }
+
+.prog-wrap { margin: 10px 0 18px; }
+.prog-bar {
+  width: 100%; height: 6px; background: rgba(255,255,255,0.1);
+  border-radius: 99px; overflow: hidden;
+}
+#prog-fill {
+  height: 100%; width: 0%;
+  background: linear-gradient(90deg, var(--green-bright), var(--teal));
+  transition: width 0.45s linear;
+}
+.prog-times {
+  display: flex; justify-content: space-between;
+  font-size: 0.78rem; color: var(--muted); margin-top: 5px;
+}
+
+#play {
+  background: linear-gradient(135deg, var(--green), var(--green-bright));
+  color: #fff; border: 0; padding: 15px 44px;
+  font-size: 1.06rem; font-weight: 700; border-radius: 99px;
+  cursor: pointer; box-shadow: 0 8px 24px rgba(31, 140, 70, 0.38);
+  transition: transform 0.15s, filter 0.2s;
+}
+#play:hover { filter: brightness(1.08); transform: translateY(-1px); }
+#play.playing { background: linear-gradient(135deg, #8f1d41, #c72a57); box-shadow: 0 8px 24px rgba(199, 42, 87, 0.35); }
+
+.vol-wrap {
+  display: flex; align-items: center; justify-content: center;
+  gap: 12px; margin-top: 16px; color: var(--muted); font-size: 0.88rem;
+}
+.vol-wrap input[type=range] { width: 175px; accent-color: var(--teal); cursor: pointer; }
+
+/* Alt Aksiyon Çubuğu: Beğen, Uyku Zamanlayıcı, Paylaş */
+.player-tools {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(255,255,255,0.08);
+}
+.tool-btn {
+  background: rgba(255,255,255,0.07);
+  color: var(--text);
+  border: 1px solid rgba(255,255,255,0.14);
+  padding: 7px 13px;
+  border-radius: 99px;
+  cursor: pointer;
+  font-size: 0.83rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: .2s;
+}
+.tool-btn:hover { background: rgba(255,255,255,0.14); border-color: var(--teal); }
+.tool-btn.active { background: rgba(40, 180, 91, 0.22); border-color: var(--green-bright); color: #8af5b0; }
+
+.side-col { display: flex; flex-direction: column; gap: 18px; }
+.card h3 {
+  margin: 0 0 12px; font-size: 1.02rem;
+  display: flex; align-items: center; justify-content: space-between;
+  border-bottom: 1px solid rgba(255,255,255,0.08); padding-bottom: 10px;
+}
+.tab-pills { display: flex; gap: 6px; }
+.tab-pills button {
+  background: rgba(255,255,255,0.07); color: var(--muted);
+  border: 0; padding: 4px 10px; border-radius: 6px; cursor: pointer; font-size: 0.78rem;
+}
+.tab-pills button.on { background: var(--green); color: #fff; font-weight: 600; }
+
+.up-item {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,0.06); font-size: 0.9rem;
+}
+.up-item:last-child { border-bottom: 0; }
+.up-item small { color: var(--muted); display: block; font-size: 0.76rem; }
+
+input[type=text], input[type=password], input[type=number], select, textarea {
+  width: 100%; padding: 10px 12px; border-radius: 8px;
+  border: 1px solid rgba(255,255,255,0.16);
+  background: rgba(8, 17, 25, 0.65); color: var(--text);
+  font: inherit; margin: 5px 0 10px;
+}
+.btn-primary {
+  background: var(--green); color: #fff; border: 0;
+  padding: 10px 16px; border-radius: 8px; cursor: pointer; font-weight: 600; font: inherit;
+}
+.btn-primary:hover { background: var(--green-bright); }
+.btn-sec {
+  background: rgba(255,255,255,0.1); color: #fff;
+  border: 1px solid rgba(255,255,255,0.16);
+  padding: 7px 12px; border-radius: 7px; cursor: pointer; font: inherit; font-size: 0.85rem;
+}
+.btn-sec:hover { background: rgba(255,255,255,0.18); }
+.btn-danger {
+  background: rgba(220, 38, 38, 0.2); color: #fca5a5;
+  border: 1px solid rgba(220, 38, 38, 0.45);
+  padding: 7px 12px; border-radius: 7px; cursor: pointer; font-size: 0.85rem;
+}
+
+dialog {
+  width: min(740px, 95vw); max-height: 90vh;
+  background: #10212e; color: var(--text);
+  border: 1px solid rgba(126, 227, 242, 0.25);
+  border-radius: 16px; padding: 20px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6);
+}
+dialog::backdrop { background: rgba(0, 0, 0, 0.65); backdrop-filter: blur(4px); }
+.dlg-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
+nav {
+  display: flex; flex-wrap: wrap; gap: 8px;
+  border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 12px; margin-bottom: 16px;
+}
+nav button[aria-selected=true] { background: var(--green); border-color: var(--green); color: #fff; }
+.row {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+  gap: 8px; padding: 9px 0; border-bottom: 1px solid rgba(255,255,255,0.08);
+}
+.row-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+label.chk { display: flex; align-items: center; gap: 10px; margin: 10px 0; cursor: pointer; }
+label.chk input { width: auto; margin: 0; transform: scale(1.15); }
+label.fld { display: block; margin: 10px 0; font-size: 0.9rem; color: var(--muted); }
+.hint { font-size: 0.82rem; color: var(--muted); margin: 4px 0 12px; }
+
+footer {
+  position: fixed; right: 14px; bottom: 10px; font-size: 12px;
+  background: rgba(11, 22, 32, 0.92); color: #cde3ee;
+  border: 1px solid rgba(255,255,255,0.12); padding: 6px 12px;
+  border-radius: 8px; z-index: 15;
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <img id="mini-logo" src="/logo.svg" alt="Kozağaç FM">
+    <div class="brand-text">
+      <b>KOZAĞAÇ FM</b>
+      <small>Burdur • Çavdır • Kozağaç</small>
+    </div>
+  </div>
+  <div class="header-right">
+    <span class="live-pill"><i class="live-dot"></i> <span id="listeners">Canlı Yayın</span></span>
+    <button id="install-btn" class="btn-install" style="display:none">Uygulamayı Kur</button>
+    <button id="login" class="btn-outline">Yönetim Girişi</button>
+  </div>
+</header>
+
+<div id="ticker-bar">Kozağaç FM — Burdur, Çavdır ve Kozağaç’ın Sesi</div>
+
+<section class="info-strip">
+  <div class="mini-card">
+    <div><small>Kozağaç / Çavdır Hava</small><span id="w-kozagac-sky">Yükleniyor...</span></div>
+    <span class="mini-val" id="w-kozagac-temp">--°C</span>
+  </div>
+  <div class="mini-card">
+    <div><small>Burdur Merkez Hava</small><span id="w-burdur-sky">Yükleniyor...</span></div>
+    <span class="mini-val" id="w-burdur-temp">--°C</span>
+  </div>
+  <div class="mini-card">
+    <div><small>Sonraki Haber Bülteni</small><span id="clock-tr">--:--:--</span></div>
+    <span class="mini-val" id="news-cd">-- dk</span>
+  </div>
+</section>
+
+<main>
+  <section class="card player-card">
+    <div class="logo-ring">
+      <img id="logo" src="/logo.svg" alt="Kozağaç FM Resmi Logosu">
+    </div>
+    <div id="eq"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+    <h2 id="title">Yayın Hazırlanıyor...</h2>
+    <div id="artist">Burdur • Çavdır • Kozağaç</div>
+    <div id="status"></div>
+
+    <div class="prog-wrap">
+      <div class="prog-bar"><div id="prog-fill"></div></div>
+      <div class="prog-times"><span id="t-cur">00:00</span><span id="t-dur">Canlı</span></div>
+    </div>
+
+    <button id="play">Yayını Dinle</button>
+
+    <div class="vol-wrap">
+      <span>Ses</span>
+      <input id="vol" type="range" min="0" max="1" step="0.05" value="0.85">
+      <span id="vol-pct">85%</span>
+    </div>
+
+    <div class="player-tools">
+      <button id="like-btn" class="tool-btn">❤ Beğen (<span id="like-cnt">0</span>)</button>
+      <button id="sleep-btn" class="tool-btn">🌙 Uyku Zamanlayıcı: Kapalı</button>
+      <button id="share-btn" class="tool-btn">📤 Paylaş</button>
+    </div>
+  </section>
+
+  <div class="side-col">
+    <section class="card">
+      <h3>
+        <span>Yayın Akışı</span>
+        <span class="tab-pills">
+          <button id="tab-up" class="on">Sıradaki</button>
+          <button id="tab-hist">Geçmiş</button>
+        </span>
+      </h3>
+      <div id="upcoming"><div style="color:var(--muted);font-size:0.9rem">Yöresel seçki otomatik devam ediyor...</div></div>
+      <div id="history" style="display:none"><div style="color:var(--muted);font-size:0.9rem">Henüz tamamlanan eser yok.</div></div>
+    </section>
+
+    <form id="req" class="card">
+      <h3>İstek ve Selam Hattı</h3>
+      <input type="text" name="name" placeholder="Adınız Soyadınız" maxlength="40" required>
+      <textarea name="text" placeholder="Köyümüze, sevdiklerinize selamınız veya istek eseriniz..." maxlength="200" rows="3" required></textarea>
+      <button class="btn-primary" style="width:100%">Stüdyoya Gönder</button>
+    </form>
+  </div>
+</main>
+
+<dialog id="panel">
+  <div class="dlg-head">
+    <b>Kozağaç FM — Stüdyo Kontrol Paneli</b>
+    <button id="close" class="btn-outline">Kapat</button>
+  </div>
+  <nav></nav>
+  <div id="body"></div>
+</dialog>
+
+<footer>Yapımcı: Alperen Kayasuyu / Tüm Hakları Saklıdır ©</footer>
+
+<script>
+const $ = q => document.querySelector(q);
+const music = new Audio(), voice = new Audio(), jingle = new Audio();
+music.preload = 'auto';
+
+let st = {}, on = false, talking = false, seen = '', offset = 0;
+let sleepUntil = 0, sleepStep = 0;
+const SLEEP_STEPS = [0, 15, 30, 60];
+const level = () => +$('#vol').value;
+
+// PWA Service Worker & Uygulamayı Kur butonu
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').catch(() => {});
+}
+let deferredPrompt = null;
+const isStandalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
+
+window.addEventListener('beforeinstallprompt', e => {
+  e.preventDefault();
+  deferredPrompt = e;
+  if (!isStandalone) $('#install-btn').style.display = 'inline-block';
+});
+if (isIOS && !isStandalone) {
+  $('#install-btn').style.display = 'inline-block';
+}
+$('#install-btn').onclick = async () => {
+  if (deferredPrompt) {
+    deferredPrompt.prompt();
+    const res = await deferredPrompt.userChoice;
+    if (res.outcome === 'accepted') $('#install-btn').style.display = 'none';
+    deferredPrompt = null;
+  } else if (isIOS) {
+    alert('iPhone / iPad kurulumu:\n1. Safari alt menüsündeki Paylaş (⬆) simgesine dokunun.\n2. "Ana Ekrana Ekle" seçeneğine basın.\nKozağaç FM telefonunuza uygulama olarak eklenecektir.');
+  }
+};
+
+// Telefon Kilit Ekranı Medya Kontrolü (Media Session API)
+function updateMediaSession() {
+  if (!('mediaSession' in navigator) || !st.now) return;
+  try {
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: st.now.track.title || 'Kozağaç FM Canlı Yayın',
+      artist: st.now.track.artist || 'Burdur • Çavdır • Kozağaç',
+      album: 'Kozağaç FM',
+      artwork: [
+        { src: '/icon-192.png', sizes: '192x192', type: 'image/png' },
+        { src: '/icon-512.png', sizes: '512x512', type: 'image/png' }
+      ]
+    });
+    navigator.mediaSession.playbackState = on ? 'playing' : 'paused';
+    navigator.mediaSession.setActionHandler('play', () => { if (!on) $('#play').click(); });
+    navigator.mediaSession.setActionHandler('pause', () => { if (on) $('#play').click(); });
+  } catch {}
+}
+
+const fmtTime = sec => {
+  if (!sec || !isFinite(sec) || sec < 0) return '00:00';
+  const m = Math.floor(sec / 60), s = Math.floor(sec % 60);
+  return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+};
+
+function fade(to) {
+  return new Promise(ok => {
+    const from = music.volume;
+    let i = 0;
+    const t = setInterval(() => {
+      music.volume = Math.max(0, Math.min(1, from + (to - from) * (++i / 10)));
+      if (i >= 10) { clearInterval(t); ok(); }
+    }, 50);
+  });
+}
+
+function position() {
+  const n = st.now;
+  if (!n) return 0;
+  return Math.max(0, (Date.now() + offset - n.start) / 1000);
+}
+
+function playDefaultJingle() {
+  return new Promise(ok => {
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const notes = [523.25, 659.25, 783.99, 1046.5];
+      notes.forEach((freq, idx) => {
+        const o = ctx.createOscillator(), g = ctx.createGain();
+        o.type = 'triangle';
+        o.frequency.value = freq;
+        g.gain.setValueAtTime(0.001, ctx.currentTime + idx * 0.14);
+        g.gain.exponentialRampToValueAtTime(0.18, ctx.currentTime + idx * 0.14 + 0.03);
+        g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + idx * 0.14 + 0.35);
+        o.connect(g); g.connect(ctx.destination);
+        o.start(ctx.currentTime + idx * 0.14);
+        o.stop(ctx.currentTime + idx * 0.14 + 0.38);
+      });
+      setTimeout(() => { ctx.close().catch(() => {}); ok(); }, 950);
+    } catch { ok(); }
+  });
+}
+
+function sync() {
+  const n = st.now;
+  if (!on) { music.pause(); return; }
+  if (!n) {
+    music.pause();
+    $('#status').textContent = st.statusNote || (st.seeding ? 'Yöre türküleri hazırlanıyor, birkaç saniye içinde başlayacak...' : 'Yayın akışı bekleniyor...');
+    return;
+  }
+  const trackKey = n.track.id + ':' + n.start;
+  if (music.dataset.id !== trackKey) {
+    music.dataset.id = trackKey;
+    music.src = n.track.url;
+    music.load();
+  }
+  const pos = position();
+  if (n.track.dur > 0 && music.readyState >= 1 && Math.abs(music.currentTime - pos) > 2.5 && pos < n.track.dur - 1) {
+    try { music.currentTime = pos; } catch {}
+  }
+  if (music.paused && !music.ended && !(talking && music.dataset.hold)) {
+    music.play()
+      .then(() => {
+        if (!talking) $('#status').textContent = 'Canlı yayına bağlısınız';
+        updateMediaSession();
+      })
+      .catch(() => { $('#status').textContent = 'Sesi başlatmak için "Yayını Dinle" butonuna tıklayın'; });
+  }
+}
+
+music.onloadedmetadata = sync;
+music.oncanplay = sync;
+music.onerror = () => { delete music.dataset.id; };
+
+const ended = a => new Promise(ok => { a.onended = a.onerror = a.onpause = ok; });
+
+async function speak(a) {
+  talking = true;
+  $('#status').textContent = 'Haber Bülteni ve Hava Durumu Yayında...';
+  const want = level() * (st.duck ?? 0.15);
+  await fade(want);
+  if (Math.abs(music.volume - want) > 0.05) { music.dataset.hold = 1; music.pause(); }
+  try {
+    if (st.jingle) {
+      jingle.src = st.jingle;
+      const e = ended(jingle);
+      await jingle.play();
+      await e;
+    } else {
+      await playDefaultJingle();
+    }
+    const r = await fetch('/api/tts/' + a.id);
+    if (on && r.ok) {
+      voice.src = URL.createObjectURL(await r.blob());
+      voice.volume = st.vol ?? 1;
+      const e = ended(voice);
+      await voice.play();
+      await e;
+    } else if (on && window.speechSynthesis) {
+      for (const part of a.text.match(/[^.!?]+[.!?]*/g) || [a.text]) {
+        if (!on) break;
+        await new Promise(ok => {
+          const u = new SpeechSynthesisUtterance(part);
+          u.lang = 'tr-TR'; u.rate = st.rate || 1; u.volume = st.vol || 1;
+          u.onend = u.onerror = ok;
+          speechSynthesis.speak(u);
+        });
+      }
+    }
+  } catch {}
+  delete music.dataset.hold;
+  talking = false;
+  $('#status').textContent = on ? 'Canlı yayına bağlısınız' : '';
+  sync();
+  fade(level());
+}
+
+function applyState(data, rttHalf = 0) {
+  st = data;
+  offset = st.time - (Date.now() - rttHalf);
+  const n = st.now;
+  $('#ticker-bar').textContent = st.ticker || 'Kozağaç FM';
+  $('#listeners').textContent = (st.listeners || 1) + ' Dinleyici';
+  $('#like-cnt').textContent = st.likes || 0;
+
+  if (st.weather) {
+    $('#w-kozagac-sky').textContent = st.weather.kozagac.icon + ' ' + st.weather.kozagac.sky;
+    $('#w-kozagac-temp').textContent = st.weather.kozagac.temp + '°C';
+    $('#w-burdur-sky').textContent = st.weather.burdur.icon + ' ' + st.weather.burdur.sky;
+    $('#w-burdur-temp').textContent = st.weather.burdur.temp + '°C';
+  }
+
+  if ($('#logo').getAttribute('src') !== st.logo) {
+    $('#logo').src = st.logo;
+    $('#mini-logo').src = st.logo;
+  }
+  $('#title').textContent = !st.on ? st.offMsg : (n ? n.track.title : (st.seeding ? 'Yöre Türküleri Hazırlanıyor...' : 'Yayın Hazırlanıyor'));
+  $('#artist').textContent = n ? (n.track.artist || 'Kozağaç FM') : 'Burdur • Çavdır • Kozağaç';
+  $('#req').hidden = !st.requests;
+  document.body.classList.toggle('live', on && !!n);
+
+  const upEl = $('#upcoming');
+  if (st.upcoming && st.upcoming.length) {
+    upEl.innerHTML = st.upcoming.map((u, idx) =>
+      `<div class="up-item"><div><b>${idx + 1}. ${u.title}</b><small>${u.artist || 'Kozağaç FM'}</small></div><small>${u.dur ? fmtTime(u.dur) : 'Canlı'}</small></div>`
+    ).join('');
+  } else {
+    upEl.innerHTML = '<div style="color:var(--muted);font-size:0.9rem">Otomatik yöresel yayın akışı aktif.</div>';
+  }
+
+  const hEl = $('#history');
+  if (st.history && st.history.length) {
+    hEl.innerHTML = st.history.map(h =>
+      `<div class="up-item"><div><b>${h.title}</b><small>${h.artist || 'Kozağaç FM'}</small></div><small>Çalındı</small></div>`
+    ).join('');
+  } else {
+    hEl.innerHTML = '<div style="color:var(--muted);font-size:0.9rem">Henüz tamamlanan eser yok.</div>';
+  }
+
+  if (st.statusNote && !n) $('#status').textContent = st.statusNote;
+  updateMediaSession();
+  sync();
+  if (on && st.ann && !talking && st.ann.id !== seen) {
+    seen = st.ann.id;
+    speak(st.ann);
+  }
+}
+
+// Canlı ilerleme çubuğu, Türkiye saati, haber geri sayımı ve uyku zamanlayıcısı
+setInterval(() => {
+  const tr = new Date(Date.now() + offset + 3 * 3600 * 1000);
+  const hh = String(tr.getUTCHours()).padStart(2, '0');
+  const mm = String(tr.getUTCMinutes()).padStart(2, '0');
+  const ss = String(tr.getUTCSeconds()).padStart(2, '0');
+  $('#clock-tr').textContent = `Saat ${hh}:${mm}:${ss}`;
+  const remMin = 60 - tr.getUTCMinutes();
+  $('#news-cd').textContent = st.news === false ? 'Kapalı' : (remMin === 60 ? 'Şimdi' : `${remMin} dk`);
+
+  if (sleepUntil > 0) {
+    const left = Math.ceil((sleepUntil - Date.now()) / 60000);
+    if (left <= 0) {
+      sleepUntil = 0; sleepStep = 0;
+      $('#sleep-btn').textContent = '🌙 Uyku Zamanlayıcı: Kapalı';
+      $('#sleep-btn').classList.remove('active');
+      if (on) $('#play').click();
+    } else {
+      $('#sleep-btn').textContent = `🌙 Uyku: ${left} dk kaldı`;
+    }
+  }
+
+  const n = st.now;
+  if (!n || !st.on) {
+    $('#prog-fill').style.width = '0%';
+    $('#t-cur').textContent = '00:00';
+    $('#t-dur').textContent = 'Canlı';
+    return;
+  }
+  const pos = position();
+  if (n.track.dur > 0) {
+    const pct = Math.min(100, (pos / n.track.dur) * 100);
+    $('#prog-fill').style.width = pct + '%';
+    $('#t-cur').textContent = fmtTime(Math.min(pos, n.track.dur));
+    $('#t-dur').textContent = fmtTime(n.track.dur);
+  } else {
+    $('#prog-fill').style.width = '100%';
+    $('#t-cur').textContent = fmtTime(pos);
+    $('#t-dur').textContent = 'Canlı Akış';
+  }
+}, 500);
+
+$('#tab-up').onclick = () => {
+  $('#tab-up').classList.add('on'); $('#tab-hist').classList.remove('on');
+  $('#upcoming').style.display = 'block'; $('#history').style.display = 'none';
+};
+$('#tab-hist').onclick = () => {
+  $('#tab-hist').classList.add('on'); $('#tab-up').classList.remove('on');
+  $('#history').style.display = 'block'; $('#upcoming').style.display = 'none';
+};
+
+$('#like-btn').onclick = async () => {
+  const r = await fetch('/api/like', { method: 'POST' });
+  if (r.ok) {
+    const d = await r.json();
+    $('#like-cnt').textContent = d.likes;
+    $('#like-btn').classList.add('active');
+    setTimeout(() => $('#like-btn').classList.remove('active'), 800);
+  }
+};
+
+$('#sleep-btn').onclick = () => {
+  sleepStep = (sleepStep + 1) % SLEEP_STEPS.length;
+  const mins = SLEEP_STEPS[sleepStep];
+  if (mins === 0) {
+    sleepUntil = 0;
+    $('#sleep-btn').textContent = '🌙 Uyku Zamanlayıcı: Kapalı';
+    $('#sleep-btn').classList.remove('active');
+  } else {
+    sleepUntil = Date.now() + mins * 60000;
+    $('#sleep-btn').textContent = `🌙 Uyku: ${mins} dk kaldı`;
+    $('#sleep-btn').classList.add('active');
+  }
+};
+
+$('#share-btn').onclick = async () => {
+  const shareData = { title: 'Kozağaç FM', text: 'Kozağaç FM canlı yayınını dinle — Burdur, Çavdır, Kozağaç’ın Sesi!', url: location.href };
+  if (navigator.share) {
+    try { await navigator.share(shareData); return; } catch {}
+  }
+  try {
+    await navigator.clipboard.writeText(location.href);
+    alert('Kozağaç FM yayın bağlantısı kopyalandı!');
+  } catch {
+    prompt('Bağlantıyı kopyalayın:', location.href);
+  }
+};
+
+async function poll() {
+  const t0 = Date.now();
+  try {
+    const data = await (await fetch('/api/state')).json();
+    applyState(data, (Date.now() - t0) / 2);
+  } catch {}
+}
+
+function connectEvents() {
+  const es = new EventSource('/api/events');
+  es.onmessage = e => { try { applyState(JSON.parse(e.data), 0); } catch {} };
+  es.onerror = () => { es.close(); setTimeout(connectEvents, 4000); };
+}
+connectEvents();
+poll();
+setInterval(poll, 10000);
+
+$('#play').onclick = () => {
+  on = !on;
+  $('#play').textContent = on ? 'Yayını Durdur' : 'Yayını Dinle';
+  $('#play').classList.toggle('playing', on);
+  if (on) {
+    $('#status').textContent = 'Canlı yayına bağlanıyor...';
+    music.volume = level();
+    for (const a of [voice, jingle]) {
+      a.src = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=';
+      a.play().catch(() => {});
+    }
+    sync();
+  } else {
+    $('#status').textContent = '';
+    music.pause(); voice.pause(); jingle.pause();
+    window.speechSynthesis?.cancel();
+  }
+  updateMediaSession();
+  document.body.classList.toggle('live', on && !!st.now);
+};
+
+$('#vol').oninput = () => {
+  $('#vol-pct').textContent = Math.round(level() * 100) + '%';
+  if (!talking) music.volume = level();
+};
+
+$('#req').onsubmit = async e => {
+  e.preventDefault();
+  const r = await fetch('/api/request', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(Object.fromEntries(new FormData(e.target)))
+  });
+  alert(r.ok ? 'Mesajınız stüdyoya ulaştı.' : 'Mesaj gönderilemedi. Biraz sonra tekrar deneyin.');
+  if (r.ok) e.target.reset();
+};
+
+// KURUCU YÖNETİM PANELİ
+let pass = '', A, tab = 0;
+const el = (tag, text, props = {}) => Object.assign(document.createElement(tag), { textContent: text, ...props });
+const btn = (t, f, cls = 'btn-sec') => el('button', t, { type: 'button', className: cls, onclick: f });
+
+async function call(a, id, v) {
+  const r = await fetch('/api/admin', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-pass': encodeURIComponent(pass) },
+    body: JSON.stringify({ a, id, v })
+  });
+  if (!r.ok) {
+    const err = await r.json().catch(() => ({}));
+    alert(err.error || (r.status === 401 ? 'Şifre hatalı.' : 'İşlem başarısız oldu.'));
+    return false;
+  }
+  A = await r.json();
+  draw();
+  return true;
+}
+
+function field(label, key, type = 'text') {
+  if (type === 'checkbox') {
+    const l = el('label', '', { className: 'chk' });
+    const i = el('input', '', { type: 'checkbox', checked: A[key] });
+    i.onchange = () => call('set', 0, { [key]: i.checked });
+    l.append(i, el('span', label));
+    return l;
+  }
+  const l = el('label', label, { className: 'fld' });
+  const i = el('input', '', { type });
+  i.value = key === 'pass' ? '' : (A[key] ?? '');
+  if (type === 'number') i.step = 0.05;
+  i.onchange = async () => {
+    const val = type === 'number' ? +i.value : i.value;
+    if (key !== 'pass') return call('set', 0, { [key]: val });
+    const r = await fetch('/api/admin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-pass': encodeURIComponent(pass) },
+      body: JSON.stringify({ a: 'set', v: { pass: val } })
+    });
+    if (r.ok && val) { pass = val; alert('Kurucu şifresi güncellendi.'); }
+  };
+  l.append(i);
+  return l;
+}
+
+const duration = f => new Promise(ok => {
+  const a = new Audio(), u = typeof f === 'string' ? f : URL.createObjectURL(f);
+  a.onloadedmetadata = () => ok(isFinite(a.duration) ? a.duration : 0);
+  a.onerror = () => ok(0);
+  setTimeout(ok, 8000, 0);
+  a.src = u;
+});
+
+function uploader(label, kind, accept) {
+  const l = el('label', label, { className: 'fld' });
+  const i = el('input', '', { type: 'file', accept, multiple: !kind });
+  i.onchange = async () => {
+    const d = new FormData(), files = [...i.files];
+    d.append('kind', kind); d.append('local', '1');
+    d.append('durs', JSON.stringify(await Promise.all(files.map(f => kind ? 0 : duration(f)))));
+    files.forEach(f => d.append('f', f));
+    const r = await fetch('/api/upload', { method: 'POST', headers: { 'x-pass': encodeURIComponent(pass) }, body: d });
+    alert(r.ok ? 'Başarıyla yüklendi.' : 'Yükleme başarısız.');
+    call('get');
+  };
+  l.append(i);
+  return l;
+}
+
+const tabs = ['Yayın Kontrolü', 'Şarkı & YouTube', 'Haber ve Spiker', 'İstasyon Ayarları'];
+function draw() {
+  $('nav').replaceChildren(...tabs.map((t, i) => {
+    const b = btn(t, () => { tab = i; draw(); });
+    b.ariaSelected = i === tab;
+    return b;
+  }));
+  const B = $('#body'); B.replaceChildren();
+  const add = (...x) => B.append(...x);
+  const row = (t, ...b) => {
+    const d = el('div', '', { className: 'row' });
+    const span = el('span', t);
+    const act = el('div', '', { className: 'row-actions' });
+    act.append(...b);
+    d.append(span, act);
+    add(d);
+  };
+
+  if (tab === 0) {
+    add(
+      field('Yayın açık', 'on', 'checkbox'),
+      field('Yayın kapalıyken gösterilecek mesaj', 'offMsg'),
+      field('Otomatik yöresel seçki (sıra bitince yeni yöre eserleriyle devam et)', 'auto', 'checkbox'),
+      el('p', 'Şu an çalan: ' + (A.now?.track.title || '-') + '  |  Aktif Dinleyici: ' + (A.listeners || 0)),
+      el('div', '', { className: 'row-actions' })
+    );
+    B.lastChild.append(
+      btn('Sonraki Şarkıya Geç', () => call('skip'), 'btn-primary'),
+      btn('Yeni Yöre Eseri Bul ve Ekle', async () => { await call('discover'); alert('Yeni yöre eseri sıraya eklendi.'); }),
+      btn('10 Başlangıç Eserini Tamamla', () => { call('seed'); alert('Başlangıç arşivi arka planda tamamlanıyor...'); })
+    );
+  }
+
+  if (tab === 1) {
+    const url = el('input', '', { type: 'text', placeholder: 'YouTube linki yapıştırın VEYA şarkı adı yazın (örn: Serenler Zeybeği)' });
+    const ti = el('input', '', { type: 'text', placeholder: 'Eser adı (boş bırakırsanız otomatik alınır)' });
+    const ar = el('input', '', { type: 'text', placeholder: 'Sanatçı (isteğe bağlı)' });
+    const msg = el('div', '', { className: 'hint' });
+
+    const submitAdd = async (playNow) => {
+      if (!url.value.trim()) return alert('Lütfen bir YouTube linki veya şarkı adı yazın.');
+      msg.textContent = 'Ses dosyası indiriliyor ve hazırlanıyor, lütfen bekleyin (5-10 sn)...';
+      const ok = await call('add', 0, { url: url.value, title: ti.value, artist: ar.value, local: true, playNow });
+      if (ok) msg.textContent = '';
+    };
+
+    const actBox = el('div', '', { className: 'row-actions' });
+    actBox.append(
+      btn('Sıraya Ekle', () => submitAdd(false), 'btn-primary'),
+      btn('Hemen Yayına Ver', () => submitAdd(true), 'btn-sec')
+    );
+
+    add(
+      url, ti, ar, actBox, msg,
+      uploader('Bilgisayardan Çoklu Şarkı Yükle (MP3 / WAV / M4A)', '', '.mp3,.wav,.ogg,.m4a'),
+      el('h3', 'Yayın Sırası (' + A.queue.length + ')')
+    );
+    A.queue.forEach((id, i) => row((i + 1) + '. ' + (A.tracks.find(t => t.id === id)?.title || ''), btn('Çıkar', () => call('unqueue', 0, { i }), 'btn-danger')));
+    add(el('h3', 'Şarkı Arşivi (' + A.tracks.length + ')'));
+    for (const t of A.tracks) {
+      row(
+        t.title + (t.artist ? ' — ' + t.artist : '') + (t.dur ? ' [' + fmtTime(t.dur) + ']' : ''),
+        btn('Hemen Çal', () => call('play', t.id), 'btn-primary'),
+        btn('Sıraya Al', () => call('queue', t.id)),
+        btn('Düzenle', () => {
+          const title = prompt('Eser adı', t.title);
+          if (title) call('edit', t.id, { title, artist: prompt('Sanatçı', t.artist) ?? t.artist });
+        }),
+        btn('Sil', () => confirm('Bu eser kalıcı olarak silinsin mi?') && call('delete', t.id), 'btn-danger')
+      );
+    }
+  }
+
+  if (tab === 2) {
+    const sel = el('select', '');
+    sel.append(
+      el('option', 'Stüdyo Kadın Spiker — Akıcı (Kore)', { value: 'gemini:Kore' }),
+      el('option', 'Stüdyo Kadın Spiker — Yumuşak (Aoede)', { value: 'gemini:Aoede' }),
+      el('option', 'Stüdyo Erkek Spiker — Haber (Charon)', { value: 'gemini:Charon' }),
+      el('option', 'Emel (Yedek Kadın Spiker — Anahtarsız)', { value: 'tr-TR-EmelNeural' }),
+      el('option', 'Ahmet (Yedek Erkek Spiker — Anahtarsız)', { value: 'tr-TR-AhmetNeural' })
+    );
+    sel.value = A.voice || 'gemini:Kore';
+    sel.onchange = () => call('set', 0, { voice: sel.value });
+    const txt = el('textarea', '', { placeholder: 'Canlı yayında okunacak özel duyuru veya anons metni...', rows: 3 });
+    add(
+      field('Saat başı otomatik haber bülteni ve hava durumu (1 dk Haber + 30 sn Hava)', 'news', 'checkbox'),
+      el('label', 'Spiker Sesi', { className: 'fld' }),
+      sel,
+      field('Stüdyo Ses Anahtarı (Ücretsiz Google AI Studio anahtarı — boş bırakılırsa Emel/Ahmet kullanılır)', 'geminiKey', 'password'),
+      field('Konuşma hızı (0.5 – 1.5)', 'rate', 'number'),
+      field('Spiker ses seviyesi (0 – 1)', 'vol', 'number'),
+      field('Anonsta müzik kısma oranı (0 – 1)', 'duck', 'number'),
+      uploader('Özel Haber Jingle’ı (MP3/WAV)', 'jingle', '.mp3,.wav'),
+      btn('Haber Bülteni ve Hava Durumunu Şimdi Yayınla', () => { call('news'); alert('TRT formatında haber bülteni ve hava durumu hazırlanıyor, birkaç saniye içinde tüm dinleyicilerde başlayacak.'); }, 'btn-primary'),
+      el('h3', 'Anlık Canlı Duyuru'),
+      txt,
+      btn('Anonsu Canlı Oku', () => { if (txt.value.trim()) call('say', 0, { text: txt.value }); }, 'btn-primary')
+    );
+  }
+
+  if (tab === 3) {
+    add(
+      field('Üst duyuru bandı metni', 'ticker'),
+      uploader('Özel Logo Yükle (PNG/JPG)', 'logo', '.png,.jpg,.jpeg'),
+      field('Dinleyici istek ve selam hattı açık', 'requests', 'checkbox'),
+      field('Yeni kurucu şifresi', 'pass', 'password'),
+      el('h3', 'Gelen Dinleyici Mesajları (' + A.inbox.length + ')'),
+      btn('Mesajları Yenile', () => call('get'))
+    );
+    for (const m of A.inbox) {
+      row(m.name + ': ' + m.text, btn('Onayla ve Canlı Okut', () => call('approve', m.id), 'btn-primary'), btn('Sil', () => call('reject', m.id), 'btn-danger'));
+    }
+  }
+}
+
+$('#login').onclick = async () => {
+  const p = prompt('Kurucu şifresi');
+  if (!p) return;
+  pass = p;
+  if (await call('get')) $('#panel').showModal();
+};
+$('#close').onclick = () => $('#panel').close();
+</script>
+</body>
+</html>
