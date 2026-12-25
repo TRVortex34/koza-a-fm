@@ -40,7 +40,8 @@ let s = {
   inbox: [],
   readNews: [],
   autoPicked: [],
-  history: []
+  history: [],
+  recentIds: []
 };
 
 try {
@@ -48,6 +49,7 @@ try {
   if (!Array.isArray(s.readNews)) s.readNews = [];
   if (!Array.isArray(s.autoPicked)) s.autoPicked = [];
   if (!Array.isArray(s.history)) s.history = [];
+  if (!Array.isArray(s.recentIds)) s.recentIds = [];
 } catch (e) {
   if (e.code !== 'ENOENT') console.error('Veritabanı okunamadı:', e.message);
 }
@@ -222,39 +224,39 @@ async function downloadYouTubeTrack(input, customTitle = '', customArtist = '') 
 }
 
 const DEFAULT_LOCAL_SONGS = [
-  'Serenler Zeybeği Burdur türküsü',
-  'Teke Zortlatması cura Burdur',
-  'Dirmilcikden Gider Yaylanın Yolu Burdur türküsü',
-  'Yayla Yollarında Yürüyüp Gelir Burdur türküsü',
-  'Kezban Yenge Burdur türküsü',
-  'Avşar Beyleri Burdur türküsü',
-  'Al Yazmam Dalda Kaldı Burdur türküsü',
-  'On İkidir Şu Burdurun Dermeni',
-  'Sipsi ile Teke Yöresi Oyun Havası',
-  'Çavdır Kozağaç Teke Yöresi Cura Zeybeği'
+  'Burdur Gurbet Havası uzun hava',
+  'Avşar Beyleri bozlak uzun hava Burdur',
+  'Teke Yöresi Gurbet Havası uzun hava',
+  'Ege Yöresi Uzun Hava Özay Gönlüm',
+  'Dirmil Yaylası Gurbet Havası Burdur',
+  'Koca Arap Zeybeği ve Uzun Hava Ege',
+  'Burdur Boğaz Havası uzun hava',
+  'Neşet Ertaş Bozlak uzun hava',
+  'Aydın Ege Gurbet Havası uzun hava',
+  'Sümer Ezgü Burdur Gurbet Havası uzun hava'
 ];
 
 const EXTRA_REGIONAL_POOL = [
-  'Burdur Gölü Kenarında türküsü',
-  'Gökçen Efem Burdur Teke Yöresi',
-  'Hadi Gari Sen De Gel Burdur türküsü',
-  'Koca Arap Zeybeği Teke Yöresi',
-  'Fethiye Dirmil Teke Zortlatması',
-  'Hayri Dev çam düdüğü cura Teke Yöresi',
-  'Sümer Ezgü Burdur türküleri',
-  'Özay Gönlüm Denizli Ege türküleri',
-  'Isparta Evlerinin Önü Mersin türküsü',
-  'Antalya Korkuteli Yayla Türküleri',
-  'Acıpayam Dirmil Sipsi Oyun Havası',
-  'Cemilemin Gezdiği Dağlar Meşeli türküsü',
-  'Harmandalı Zeybeği',
-  'Kerimoğlu Zeybeği Muğla türküsü',
-  'Çökertme türküsü',
-  'Yüksek Yüksek Tepelere',
-  'Sarı Zeybek türküsü',
-  'Karanfil Oylum Oylum türküsü',
-  'Burdur İbecik Zeybeği',
-  'Teke Yöresi Boğaz Havası'
+  'Burdur Gurbet Havası cura uzun hava',
+  'Teke Yöresi Uzun Hava boğaz havası',
+  'Denizli Acıpayam Gurbet Havası uzun hava',
+  'Muğla Fethiye Gurbet Havası uzun hava',
+  'Burdur Çavdır Kozağaç uzun hava',
+  'Ege Uzun Hava bozlak bağlama',
+  'Muharrem Ertaş Bozlak uzun hava',
+  'Çekiç Ali Bozlak uzun hava',
+  'Hacı Taşan Bozlak uzun hava',
+  'Afyonkarahisar Uzun Hava bozlak',
+  'Uşak Ege Gurbet Havası uzun hava',
+  'İzmir Aydın Ege Uzun Hava',
+  'Isparta Teke Yöresi Gurbet Havası',
+  'Antalya Korkuteli Yayla Uzun Havası',
+  'Hayri Dev cura gurbet havası',
+  'Özay Gönlüm Denizli uzun hava',
+  'Tolga Çandar Ege uzun hava',
+  'Serenler Zeybeği Burdur türküsü',
+  'Dirmilcikden Gider Yaylanın Yolu Burdur',
+  'Kerimoğlu Zeybeği Muğla Ege'
 ];
 
 async function seedDefaultSongs() {
@@ -301,8 +303,8 @@ async function discoverNewRegionalSong() {
     if (apiKey) {
       try {
         const prompt =
-          `Sen Burdur, Çavdır, Kozağaç ve Teke Yöresi halk müziği konusunda uzman bir radyo müzik direktörüsün.\n` +
-          `YouTube'da kolayca bulunabilecek, daha önce çalmadığımız YENİ ve GERÇEK bir Burdur / Çavdır / Teke Yöresi / Akdeniz / Ege türküsü, cura, sipsi veya zeybek eseri öner.\n` +
+          `Sen Burdur, Çavdır, Kozağaç ve Ege Yöresi halk müziği konusunda uzman bir radyo müzik direktörüsün.\n` +
+          `YouTube veya SoundCloud'da kolayca bulunabilecek, daha önce çalmadığımız YENİ ve GERÇEK bir Burdur / Teke / Ege yöresi UZUN HAVA, GURBET HAVASI veya BOZLAK eseri öner.\n` +
           `Daha önce çalınanlar (bunları KESİNLİKLE tekrar önerme):\n${existingTitles.join(', ')}\n\n` +
           `Sadece YouTube arama terimini tek satırda yaz (örnek: "Sümer Ezgü Yayla Yolları" veya "Burdur Dirmil Sipsi Havası"). Başka hiçbir açıklama yazma.`;
 
@@ -367,6 +369,9 @@ async function next(forced) {
   try {
     const prevTrack = now?.track || null;
     const last = prevTrack?.id;
+    if (last && !s.recentIds.includes(last)) {
+      s.recentIds.push(last);
+    }
     let t = null;
     now = null;
     for (let i = 0; i < 15 && !t; i++) {
@@ -375,8 +380,16 @@ async function next(forced) {
       if (!c && s.auto) {
         let p = s.tracks.filter(x => x.local);
         if (!p.length) p = s.tracks;
-        if (p.length > 1) p = p.filter(x => x.id !== last);
-        c = p[Math.floor(Math.random() * p.length)];
+        const maxRecent = Math.max(1, Math.min(10, p.length - 1));
+        if (s.recentIds.length > maxRecent) {
+          s.recentIds = s.recentIds.slice(-maxRecent);
+        }
+        let fresh = p.filter(x => !s.recentIds.includes(x.id) && x.id !== last);
+        if (!fresh.length) {
+          s.recentIds = last ? [last] : [];
+          fresh = p.length > 1 ? p.filter(x => x.id !== last) : p;
+        }
+        c = fresh[Math.floor(Math.random() * fresh.length)];
       }
       if (c && await works(c)) t = c;
     }
@@ -385,6 +398,7 @@ async function next(forced) {
     }
     if (t) {
       now = { track: t, start: Date.now() };
+      s.recentIds = [...s.recentIds.filter(id => id !== t.id), t.id].slice(-12);
       likes = 0;
       likedIps.clear();
     }
