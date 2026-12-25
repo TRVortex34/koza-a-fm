@@ -156,24 +156,53 @@ function runYtDlp(args) {
   });
 }
 
+const COOKIES_PATH = path.join(DATA, 'cookies.txt');
+if (process.env.YOUTUBE_COOKIES && process.env.YOUTUBE_COOKIES.trim()) {
+  try { fs.writeFileSync(COOKIES_PATH, process.env.YOUTUBE_COOKIES.trim()); } catch {}
+}
+
 async function downloadYouTubeTrack(input, customTitle = '', customArtist = '') {
   await ensureYtDlp();
-  const isUrl = /^https?:\/\//i.test(input.trim());
-  const target = isUrl ? input.trim() : `ytsearch1:${input.trim()}`;
+  const rawInput = input.trim();
+  const isUrl = /^https?:\/\//i.test(rawInput);
   const id = uid();
   const outTpl = path.join(UP, `${id}.%(ext)s`);
 
-  const args = [
+  const baseArgs = [
     '--no-playlist',
     '--no-warnings',
-    '-f', 'bestaudio[ext=m4a]/bestaudio[ext=mp4]/bestaudio[ext=webm]/bestaudio',
+    '-f', 'bestaudio[ext=m4a]/bestaudio[ext=mp4]/bestaudio[ext=webm]/bestaudio/best',
     '--max-filesize', '45M',
     '--print-json',
-    '-o', outTpl,
-    target
+    '-o', outTpl
   ];
 
-  const out = await runYtDlp(args);
+  const cookieArgs = fs.existsSync(COOKIES_PATH) ? ['--cookies', COOKIES_PATH] : [];
+
+  // Önce YouTube (Android/TV istemcisi veya çerezlerle), bot engeli çıkarsa otomatik SoundCloud yedeği
+  const attempts = isUrl
+    ? [
+        [...baseArgs, ...cookieArgs, '--extractor-args', 'youtube:player_client=android,tv_embedded', rawInput],
+        [...baseArgs, ...cookieArgs, rawInput]
+      ]
+    : [
+        [...baseArgs, ...cookieArgs, '--extractor-args', 'youtube:player_client=android,tv_embedded', `ytsearch1:${rawInput}`],
+        [...baseArgs, `scsearch1:${rawInput}`]
+      ];
+
+  let out = '';
+  let lastErr = null;
+  for (const args of attempts) {
+    try {
+      out = await runYtDlp(args);
+      lastErr = null;
+      break;
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  if (lastErr) throw lastErr;
+
   const lines = out.trim().split(/\r?\n/).filter(Boolean);
   const info = JSON.parse(lines[lines.length - 1]);
 
@@ -658,7 +687,10 @@ app.set('trust proxy', 1);
 app.use(express.json({ limit: '50kb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 for (const f of ['index.html', 'logo.svg', 'manifest.json', 'sw.js', 'icon-192.png', 'icon-512.png']) {
-  app.get('/' + (f === 'index.html' ? '' : f), (req, res) => res.sendFile(path.join(__dirname, f)));
+  app.get('/' + (f === 'index.html' ? '' : f), (req, res) => {
+    const p = path.join(__dirname, 'public', f);
+    res.sendFile(fs.existsSync(p) ? p : path.join(__dirname, f));
+  });
 }
 app.use('/media', express.static(UP, { acceptRanges: true }));
 
