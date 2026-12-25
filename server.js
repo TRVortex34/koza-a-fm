@@ -144,14 +144,26 @@ async function ensureYtDlp() {
   return ytdlpReady;
 }
 
-function runYtDlp(args) {
+function runYtDlp(args, timeoutMs = 45000) {
   return new Promise((resolve, reject) => {
     const p = spawn(YTDLP_PATH, args, { windowsHide: true });
-    let out = '', err = '';
+    let out = '', err = '', done = false;
+    const timer = setTimeout(() => {
+      if (!done) {
+        done = true;
+        try { p.kill('SIGKILL'); } catch {}
+        reject(new Error('İndirme zaman aşımına uğradı.'));
+      }
+    }, timeoutMs);
     p.stdout.on('data', d => out += d.toString('utf8'));
     p.stderr.on('data', d => err += d.toString('utf8'));
-    p.on('error', reject);
+    p.on('error', e => {
+      if (!done) { done = true; clearTimeout(timer); reject(e); }
+    });
     p.on('close', code => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
       if (code === 0) resolve(out);
       else reject(new Error(err.trim() || `yt-dlp çıkış kodu: ${code}`));
     });
@@ -163,19 +175,30 @@ if (process.env.YOUTUBE_COOKIES && process.env.YOUTUBE_COOKIES.trim()) {
   try { fs.writeFileSync(COOKIES_PATH, process.env.YOUTUBE_COOKIES.trim()); } catch {}
 }
 
+async function getYouTubeTitle(url) {
+  try {
+    const r = await fetch('https://www.youtube.com/oembed?url=' + encodeURIComponent(url) + '&format=json', { signal: AbortSignal.timeout(5000) });
+    if (r.ok) {
+      const j = await r.json();
+      return (j.title || '').trim();
+    }
+  } catch {}
+  return '';
+}
+
 async function downloadYouTubeTrack(input, customTitle = '', customArtist = '') {
   await ensureYtDlp();
   const rawInput = input.trim();
   const isUrl = /^https?:\/\//i.test(rawInput);
+  const isYouTubeUrl = /youtube\.com|youtu\.be/i.test(rawInput);
   const id = uid();
   const outTpl = path.join(UP, `${id}.%(ext)s`);
 
   const baseArgs = [
     '--no-playlist',
     '--no-warnings',
-    '--socket-timeout', '10',
-    '--concurrent-fragments', '4',
-    '-f', 'bestaudio[ext=m4a]/bestaudio[ext=mp3]/bestaudio/best',
+    '--socket-timeout', '12',
+    '-f', 'http_mp3_1_0/bestaudio[protocol^=http][ext=mp3]/bestaudio[protocol^=http][ext=m4a]/bestaudio[protocol^=http]/bestaudio/best',
     '--max-filesize', '25M',
     '--print-json',
     '-o', outTpl
@@ -184,20 +207,24 @@ async function downloadYouTubeTrack(input, customTitle = '', customArtist = '') 
   const hasCookies = fs.existsSync(COOKIES_PATH);
   const cookieArgs = hasCookies ? ['--cookies', COOKIES_PATH] : [];
 
-  // Çerez yoksa YouTube bot engelinde vakit kaybetmeden doğrudan SoundCloud'dan hızlı indir
-  const attempts = isUrl
-    ? [
-        [...baseArgs, ...cookieArgs, '--extractor-args', 'youtube:player_client=android,tv_embedded', rawInput],
-        [...baseArgs, ...cookieArgs, rawInput]
-      ]
-    : hasCookies
-      ? [
-          [...baseArgs, ...cookieArgs, '--extractor-args', 'youtube:player_client=android,tv_embedded', `ytsearch1:${rawInput}`],
-          [...baseArgs, `scsearch1:${rawInput}`]
-        ]
-      : [
-          [...baseArgs, `scsearch1:${rawInput}`]
-        ];
+  const attempts = [];
+  if (isUrl) {
+    if (hasCookies || !isYouTubeUrl) {
+      attempts.push([...baseArgs, ...cookieArgs, rawInput]);
+    }
+    if (isYouTubeUrl) {
+      const ytTitle = customTitle.trim() || await getYouTubeTitle(rawInput);
+      if (ytTitle) attempts.push([...baseArgs, `scsearch1:${ytTitle}`]);
+      if (!hasCookies) {
+        attempts.push([...baseArgs, '--extractor-args', 'youtube:player_client=android,tv_embedded', rawInput]);
+      }
+    }
+  } else if (hasCookies) {
+    attempts.push([...baseArgs, ...cookieArgs, '--extractor-args', 'youtube:player_client=android,tv_embedded', `ytsearch1:${rawInput}`]);
+    attempts.push([...baseArgs, `scsearch1:${rawInput}`]);
+  } else {
+    attempts.push([...baseArgs, `scsearch1:${rawInput}`]);
+  }
 
   let out = '';
   let lastErr = null;
@@ -433,7 +460,7 @@ async function next(forced) {
     save();
     broadcast();
 
-    if (s.auto && s.queue.length <= 3 && !seeding && !discovering) {
+    if (s.auto && s.queue.length <= 3 && !seeding && !refilling) {
       ensureQueueBuffer(6);
     }
   } finally {
@@ -882,7 +909,9 @@ app.post('/api/admin', auth, async (req, res) => {
     }
 
     if (a === 'seed') seedDefaultSongs();
-    if (a === 'discover') await discoverNewRegionalSong();
+    if (a === 'discover') {
+      ensureQueueBuffer(Math.max(s.queue.length + 1, 6));
+    }
     if (a === 'skip') await next();
     if (a === 'play' && t) await next(t);
     if (a === 'queue' && t) s.queue.push(id);
