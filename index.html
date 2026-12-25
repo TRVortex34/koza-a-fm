@@ -113,7 +113,39 @@ header {
   font-size: 0.88rem;
 }
 .mini-card small { display: block; color: var(--muted); font-size: 0.74rem; }
-.mini-val { font-weight: 700; font-size: 1rem; color: #7ee3f2; }
+.mini-val { font-weight: 700; font-size: 1.08rem; color: #7ee3f2; text-align: right; }
+.mini-sub { display: block; color: var(--muted); font-size: 0.72rem; margin-top: 3px; }
+.forecast-strip {
+  max-width: 1040px;
+  margin: 10px auto 0;
+  padding: 0 18px;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+@media (max-width: 600px) {
+  .forecast-strip { grid-template-columns: 1fr; }
+}
+.f-day {
+  background: rgba(19, 40, 56, 0.65);
+  border: 1px solid var(--card-border);
+  border-radius: 10px;
+  padding: 8px 12px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.82rem;
+}
+.f-day small { color: var(--muted); }
+.greet-item {
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: rgba(40, 180, 91, 0.08);
+  border: 1px solid rgba(40, 180, 91, 0.22);
+  margin-bottom: 8px;
+  font-size: 0.88rem;
+}
+.greet-item b { color: #7ef2a6; display: block; font-size: 0.82rem; margin-bottom: 2px; }
 
 main {
   max-width: 1040px;
@@ -319,18 +351,37 @@ footer {
 
 <section class="info-strip">
   <div class="mini-card">
-    <div><small>Kozağaç / Çavdır Hava</small><span id="w-kozagac-sky">Yükleniyor...</span></div>
-    <span class="mini-val" id="w-kozagac-temp">--°C</span>
+    <div>
+      <small>Kozağaç / Çavdır Hava</small>
+      <span id="w-kozagac-sky">Yükleniyor...</span>
+      <span class="mini-sub" id="w-kozagac-det">Nem --% • Rüzgar -- km/s</span>
+    </div>
+    <div>
+      <span class="mini-val" id="w-kozagac-temp">--°C</span>
+      <span class="mini-sub" id="w-kozagac-hl">--° / --°</span>
+    </div>
   </div>
   <div class="mini-card">
-    <div><small>Burdur Merkez Hava</small><span id="w-burdur-sky">Yükleniyor...</span></div>
-    <span class="mini-val" id="w-burdur-temp">--°C</span>
+    <div>
+      <small>Burdur Merkez Hava</small>
+      <span id="w-burdur-sky">Yükleniyor...</span>
+      <span class="mini-sub" id="w-burdur-det">Nem --% • Rüzgar -- km/s</span>
+    </div>
+    <div>
+      <span class="mini-val" id="w-burdur-temp">--°C</span>
+      <span class="mini-sub" id="w-burdur-hl">--° / --°</span>
+    </div>
   </div>
   <div class="mini-card">
-    <div><small>Sonraki Haber Bülteni</small><span id="clock-tr">--:--:--</span></div>
+    <div>
+      <small>Sonraki Haber Bülteni</small>
+      <span id="clock-tr">--:--:--</span>
+      <span class="mini-sub" id="sun-times">🌅 --:-- • 🌇 --:--</span>
+    </div>
     <span class="mini-val" id="news-cd">-- dk</span>
   </div>
 </section>
+<section class="forecast-strip" id="forecast-strip" hidden></section>
 
 <main>
   <section class="card player-card">
@@ -341,6 +392,10 @@ footer {
     <h2 id="title">Yayın Hazırlanıyor...</h2>
     <div id="artist">Burdur • Çavdır • Kozağaç</div>
     <div id="status"></div>
+    <div id="ann-box" hidden style="margin:12px 0;padding:12px 14px;border-radius:12px;background:rgba(31,140,70,0.14);border:1px solid rgba(31,140,70,0.45);text-align:left;font-size:0.92rem;line-height:1.45">
+      <div style="font-weight:700;color:#2ecc71;margin-bottom:4px;font-size:0.82rem;letter-spacing:0.5px">📢 CANLI ANONS / BÜLTEN</div>
+      <div id="ann-text"></div>
+    </div>
 
     <div class="prog-wrap">
       <div class="prog-bar"><div id="prog-fill"></div></div>
@@ -359,6 +414,7 @@ footer {
       <button id="like-btn" class="tool-btn">❤ Beğen (<span id="like-cnt">0</span>)</button>
       <button id="sleep-btn" class="tool-btn">🌙 Uyku Zamanlayıcı: Kapalı</button>
       <button id="share-btn" class="tool-btn">📤 Paylaş</button>
+      <button id="wa-btn" class="tool-btn">💬 WhatsApp</button>
     </div>
   </section>
 
@@ -369,10 +425,12 @@ footer {
         <span class="tab-pills">
           <button id="tab-up" class="on">Sıradaki</button>
           <button id="tab-hist">Geçmiş</button>
+          <button id="tab-greet">Selamlar</button>
         </span>
       </h3>
       <div id="upcoming"><div style="color:var(--muted);font-size:0.9rem">Yöresel seçki otomatik devam ediyor...</div></div>
       <div id="history" style="display:none"><div style="color:var(--muted);font-size:0.9rem">Henüz tamamlanan eser yok.</div></div>
+      <div id="greetings" style="display:none"><div style="color:var(--muted);font-size:0.9rem">Henüz onaylanan dinleyici selamı yok.</div></div>
     </section>
 
     <form id="req" class="card">
@@ -398,6 +456,19 @@ footer {
 <script>
 const $ = q => document.querySelector(q);
 const music = new Audio(), voice = new Audio(), jingle = new Audio();
+for (const a of [music, voice, jingle]) {
+  a.setAttribute('playsinline', '');
+  a.setAttribute('webkit-playsinline', '');
+  a.crossOrigin = 'anonymous';
+}
+let audioCtx = null;
+function getAudioCtx() {
+  if (!audioCtx || audioCtx.state === 'closed') {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  }
+  if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+  return audioCtx;
+}
 music.preload = 'auto';
 
 let st = {}, on = false, talking = false, seen = '', offset = 0;
@@ -477,7 +548,7 @@ function position() {
 function playDefaultJingle() {
   return new Promise(ok => {
     try {
-      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const ctx = getAudioCtx();
       const notes = [523.25, 659.25, 783.99, 1046.5];
       notes.forEach((freq, idx) => {
         const o = ctx.createOscillator(), g = ctx.createGain();
@@ -490,7 +561,7 @@ function playDefaultJingle() {
         o.start(ctx.currentTime + idx * 0.14);
         o.stop(ctx.currentTime + idx * 0.14 + 0.38);
       });
-      setTimeout(() => { ctx.close().catch(() => {}); ok(); }, 950);
+      setTimeout(ok, 950);
     } catch { ok(); }
   });
 }
@@ -507,31 +578,58 @@ function sync() {
   if (music.dataset.id !== trackKey) {
     music.dataset.id = trackKey;
     music.src = n.track.url;
-    music.load();
   }
   const pos = position();
   if (n.track.dur > 0 && music.readyState >= 1 && Math.abs(music.currentTime - pos) > 2.5 && pos < n.track.dur - 1) {
     try { music.currentTime = pos; } catch {}
   }
   if (music.paused && !music.ended && !(talking && music.dataset.hold)) {
+    music.muted = false;
     music.play()
       .then(() => {
         if (!talking) $('#status').textContent = 'Canlı yayına bağlısınız';
         updateMediaSession();
       })
-      .catch(() => { $('#status').textContent = 'Sesi başlatmak için "Yayını Dinle" butonuna tıklayın'; });
+      .catch(() => { $('#status').textContent = 'Sesi açmak için ekrana dokunun veya "Yayını Dinle" butonuna basın'; });
   }
 }
 
 music.onloadedmetadata = sync;
 music.oncanplay = sync;
 music.onerror = () => { delete music.dataset.id; };
+music.onended = () => {
+  if (st.now?.track?.id) {
+    fetch('/api/ended', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: st.now.track.id })
+    }).catch(() => {});
+  }
+};
 
 const ended = a => new Promise(ok => { a.onended = a.onerror = a.onpause = ok; });
 
+async function playBufferViaCtx(arrayBuf, vol) {
+  const ctx = getAudioCtx();
+  if (ctx.state === 'suspended') await ctx.resume();
+  const decoded = await ctx.decodeAudioData(arrayBuf.slice(0));
+  return new Promise(ok => {
+    const src = ctx.createBufferSource();
+    const gain = ctx.createGain();
+    src.buffer = decoded;
+    gain.gain.value = vol;
+    src.connect(gain);
+    gain.connect(ctx.destination);
+    src.onended = ok;
+    src.start(0);
+  });
+}
+
 async function speak(a) {
   talking = true;
-  $('#status').textContent = 'Haber Bülteni ve Hava Durumu Yayında...';
+  $('#ann-text').textContent = a.text || '';
+  $('#ann-box').hidden = false;
+  $('#status').textContent = 'Canlı Anons / Haber Bülteni Yayında...';
   const want = level() * (st.duck ?? 0.15);
   await fade(want);
   if (Math.abs(music.volume - want) > 0.05) { music.dataset.hold = 1; music.pause(); }
@@ -546,11 +644,16 @@ async function speak(a) {
     }
     const r = await fetch('/api/tts/' + a.id);
     if (on && r.ok) {
-      voice.src = URL.createObjectURL(await r.blob());
-      voice.volume = st.vol ?? 1;
-      const e = ended(voice);
-      await voice.play();
-      await e;
+      const ab = await r.arrayBuffer();
+      try {
+        await playBufferViaCtx(ab, st.vol ?? 1);
+      } catch {
+        voice.src = URL.createObjectURL(new Blob([ab], { type: r.headers.get('content-type') || 'audio/mpeg' }));
+        voice.volume = st.vol ?? 1;
+        const e = ended(voice);
+        await voice.play();
+        await e;
+      }
     } else if (on && window.speechSynthesis) {
       for (const part of a.text.match(/[^.!?]+[.!?]*/g) || [a.text]) {
         if (!on) break;
@@ -565,6 +668,7 @@ async function speak(a) {
   } catch {}
   delete music.dataset.hold;
   talking = false;
+  setTimeout(() => { if (!talking) $('#ann-box').hidden = true; }, 8000);
   $('#status').textContent = on ? 'Canlı yayına bağlısınız' : '';
   sync();
   fade(level());
@@ -579,10 +683,25 @@ function applyState(data, rttHalf = 0) {
   $('#like-cnt').textContent = st.likes || 0;
 
   if (st.weather) {
-    $('#w-kozagac-sky').textContent = st.weather.kozagac.icon + ' ' + st.weather.kozagac.sky;
-    $('#w-kozagac-temp').textContent = st.weather.kozagac.temp + '°C';
-    $('#w-burdur-sky').textContent = st.weather.burdur.icon + ' ' + st.weather.burdur.sky;
-    $('#w-burdur-temp').textContent = st.weather.burdur.temp + '°C';
+    const k = st.weather.kozagac, b = st.weather.burdur;
+    $('#w-kozagac-sky').textContent = k.icon + ' ' + k.sky;
+    $('#w-kozagac-temp').textContent = k.temp + '°C';
+    $('#w-kozagac-det').textContent = `Hissedilen ${k.feels ?? k.temp}° • Nem %${k.hum ?? '--'} • ${k.wind ?? '--'} km/s`;
+    $('#w-kozagac-hl').textContent = `En az ${k.min}° / En çok ${k.max}°`;
+    $('#w-burdur-sky').textContent = b.icon + ' ' + b.sky;
+    $('#w-burdur-temp').textContent = b.temp + '°C';
+    $('#w-burdur-det').textContent = `Hissedilen ${b.feels ?? b.temp}° • Nem %${b.hum ?? '--'} • ${b.wind ?? '--'} km/s`;
+    $('#w-burdur-hl').textContent = `En az ${b.min}° / En çok ${b.max}°`;
+    if (k.sunrise && k.sunset) {
+      $('#sun-times').textContent = `🌅 ${k.sunrise} • 🌇 ${k.sunset}`;
+    }
+    if (Array.isArray(k.days) && k.days.length) {
+      const fEl = $('#forecast-strip');
+      fEl.hidden = false;
+      fEl.innerHTML = k.days.map(d =>
+        `<div class="f-day"><span><b>${d.label}</b> <small>${d.icon} ${d.sky}</small></span><span><b>${d.max}°</b> / <small>${d.min}°</small></span></div>`
+      ).join('');
+    }
   }
 
   if ($('#logo').getAttribute('src') !== st.logo) {
@@ -612,9 +731,24 @@ function applyState(data, rttHalf = 0) {
     hEl.innerHTML = '<div style="color:var(--muted);font-size:0.9rem">Henüz tamamlanan eser yok.</div>';
   }
 
+  const gEl = $('#greetings');
+  if (st.greetings && st.greetings.length) {
+    gEl.innerHTML = st.greetings.map(g =>
+      `<div class="greet-item"><b>📣 ${g.name}</b>${g.text}</div>`
+    ).join('');
+  } else {
+    gEl.innerHTML = '<div style="color:var(--muted);font-size:0.9rem">Henüz onaylanan dinleyici selamı yok.</div>';
+  }
+
   if (st.statusNote && !n) $('#status').textContent = st.statusNote;
   updateMediaSession();
   sync();
+  if (st.ann) {
+    $('#ann-text').textContent = st.ann.text || '';
+    $('#ann-box').hidden = false;
+  } else if (!talking) {
+    $('#ann-box').hidden = true;
+  }
   if (on && st.ann && !talking && st.ann.id !== seen) {
     seen = st.ann.id;
     speak(st.ann);
@@ -663,13 +797,21 @@ setInterval(() => {
   }
 }, 500);
 
-$('#tab-up').onclick = () => {
-  $('#tab-up').classList.add('on'); $('#tab-hist').classList.remove('on');
-  $('#upcoming').style.display = 'block'; $('#history').style.display = 'none';
+const showSideTab = which => {
+  for (const [bId, dId] of [['#tab-up', '#upcoming'], ['#tab-hist', '#history'], ['#tab-greet', '#greetings']]) {
+    const active = bId === which;
+    $(bId).classList.toggle('on', active);
+    $(dId).style.display = active ? 'block' : 'none';
+  }
 };
-$('#tab-hist').onclick = () => {
-  $('#tab-hist').classList.add('on'); $('#tab-up').classList.remove('on');
-  $('#history').style.display = 'block'; $('#upcoming').style.display = 'none';
+$('#tab-up').onclick = () => showSideTab('#tab-up');
+$('#tab-hist').onclick = () => showSideTab('#tab-hist');
+$('#tab-greet').onclick = () => showSideTab('#tab-greet');
+
+$('#wa-btn').onclick = () => {
+  const song = st.now?.track?.title ? `Şu an "${st.now.track.title}" çalıyor! ` : '';
+  const msg = `📻 Kozağaç FM Canlı Yayında! ${song}Burdur, Çavdır ve Kozağaç'ın sesini sen de dinle: ${location.href}`;
+  window.open('https://wa.me/?text=' + encodeURIComponent(msg), '_blank');
 };
 
 $('#like-btn').onclick = async () => {
@@ -726,16 +868,25 @@ connectEvents();
 poll();
 setInterval(poll, 10000);
 
+const SILENT_WAV = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=';
+
 $('#play').onclick = () => {
   on = !on;
   $('#play').textContent = on ? 'Yayını Durdur' : 'Yayını Dinle';
   $('#play').classList.toggle('playing', on);
   if (on) {
     $('#status').textContent = 'Canlı yayına bağlanıyor...';
+    try { getAudioCtx(); } catch {}
+    music.muted = false;
     music.volume = level();
+    // Mobil tarayıcılarda ses kilidini kullanıcı dokunuşu anında aç
     for (const a of [voice, jingle]) {
-      a.src = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=';
-      a.play().catch(() => {});
+      a.src = SILENT_WAV;
+      a.play().then(() => a.pause()).catch(() => {});
+    }
+    if (!st.now) {
+      music.src = SILENT_WAV;
+      music.play().then(() => music.pause()).catch(() => {});
     }
     sync();
   } else {
@@ -746,6 +897,14 @@ $('#play').onclick = () => {
   updateMediaSession();
   document.body.classList.toggle('live', on && !!st.now);
 };
+
+// Mobilde tarayıcı sesi duraklattıysa ekrana ilk dokunuşta otomatik devam ettir
+document.addEventListener('touchstart', () => {
+  if (on && !talking && st.now && music.paused) {
+    try { getAudioCtx(); } catch {}
+    sync();
+  }
+}, { passive: true });
 
 $('#vol').oninput = () => {
   $('#vol-pct').textContent = Math.round(level() * 100) + '%';
@@ -862,6 +1021,8 @@ function draw() {
     );
     B.lastChild.append(
       btn('Sonraki Şarkıya Geç', () => call('skip'), 'btn-primary'),
+      btn('Sırayı Karıştır', () => call('shuffle')),
+      btn('Yapımcı Reklamını Şimdi Oku', () => { call('ad'); alert('Yapımcı reklamı canlı yayına veriliyor.'); }),
       btn('Yeni Yöre Eseri Bul ve Ekle', async () => { await call('discover'); alert('Yeni yöre eseri sıraya eklendi.'); }),
       btn('10 Başlangıç Eserini Tamamla', () => { call('seed'); alert('Başlangıç arşivi arka planda tamamlanıyor...'); })
     );
@@ -919,8 +1080,22 @@ function draw() {
     sel.value = A.voice || 'gemini:Kore';
     sel.onchange = () => call('set', 0, { voice: sel.value });
     const txt = el('textarea', '', { placeholder: 'Canlı yayında okunacak özel duyuru veya anons metni...', rows: 3 });
+    const adTxt = el('textarea', '', { placeholder: 'Sponsor, köy esnafı veya özel reklam metnini buraya yazın...', rows: 3 });
+    const adAct = el('div', '', { className: 'row-actions' });
+    adAct.append(
+      btn('Özel Reklamı Canlı Yayınla', () => {
+        if (!adTxt.value.trim()) return alert('Lütfen bir reklam metni yazın.');
+        call('ad', 0, { text: adTxt.value });
+        alert('Özel reklam canlı yayına veriliyor.');
+      }, 'btn-primary'),
+      btn('Hazır Yapımcı Reklamını Oku', () => {
+        call('ad');
+        alert('Hazır yapımcı reklamı canlı yayına veriliyor.');
+      })
+    );
     add(
       field('Saat başı otomatik haber bülteni ve hava durumu (1 dk Haber + 30 sn Hava)', 'news', 'checkbox'),
+      field('Her 5 parçada bir otomatik yapımcı reklamı (Alperen Kayasuyu)', 'autoAd', 'checkbox'),
       el('label', 'Spiker Sesi', { className: 'fld' }),
       sel,
       field('Stüdyo Ses Anahtarı (Ücretsiz Google AI Studio anahtarı — boş bırakılırsa Emel/Ahmet kullanılır)', 'geminiKey', 'password'),
@@ -929,9 +1104,13 @@ function draw() {
       field('Anonsta müzik kısma oranı (0 – 1)', 'duck', 'number'),
       uploader('Özel Haber Jingle’ı (MP3/WAV)', 'jingle', '.mp3,.wav'),
       btn('Haber Bülteni ve Hava Durumunu Şimdi Yayınla', () => { call('news'); alert('TRT formatında haber bülteni ve hava durumu hazırlanıyor, birkaç saniye içinde tüm dinleyicilerde başlayacak.'); }, 'btn-primary'),
+      btn('Sadece Hava Durumunu Canlı Oku', () => { call('weather'); alert('Detaylı Kozağaç, Çavdır ve Burdur hava durumu yayına veriliyor.'); }),
       el('h3', 'Anlık Canlı Duyuru'),
       txt,
-      btn('Anonsu Canlı Oku', () => { if (txt.value.trim()) call('say', 0, { text: txt.value }); }, 'btn-primary')
+      btn('Anonsu Canlı Oku', () => { if (txt.value.trim()) call('say', 0, { text: txt.value }); }, 'btn-primary'),
+      el('h3', 'Reklam Yayınla (Sponsor / Yapımcı)'),
+      adTxt,
+      adAct
     );
   }
 
