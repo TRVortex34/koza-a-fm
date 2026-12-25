@@ -203,7 +203,7 @@ async function downloadYouTubeTrack(input, customTitle = '', customArtist = '') 
     '--no-playlist',
     '--no-warnings',
     '--socket-timeout', '12',
-    '-f', 'http_mp3_1_0/bestaudio[protocol^=http][ext=mp3]/bestaudio[protocol^=http][ext=m4a]/bestaudio[protocol^=http]/bestaudio/best',
+    '-f', 'http_mp3_1_0/bestaudio[ext=mp3]/bestaudio[ext=m4a]/bestaudio[protocol^=http][ext!=opus][ext!=ogg]/bestaudio/best',
     '--max-filesize', '25M',
     '--print-json',
     '-o', outTpl
@@ -850,7 +850,11 @@ for (const f of ['index.html', 'logo.svg', 'manifest.json', 'sw.js', 'icon-192.p
     res.sendFile(fs.existsSync(p) ? p : path.join(__dirname, f));
   });
 }
-app.use('/media', express.static(UP, { acceptRanges: true }));
+app.use('/media', (req, res, nextFn) => {
+  res.setHeader('Accept-Ranges', 'bytes');
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  nextFn();
+}, express.static(UP, { acceptRanges: true }));
 
 app.get('/api/state', (req, res) => res.json(pub()));
 
