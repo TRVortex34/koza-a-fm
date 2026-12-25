@@ -204,6 +204,9 @@ async function downloadYouTubeTrack(input, customTitle = '', customArtist = '') 
     '-o', outTpl
   ];
 
+  // 30 saniyelik önizlemeleri ve çok uzun kayıtları ele
+  const searchFilter = ['--match-filter', 'duration >= 60 & duration <= 900', '--max-downloads', '1'];
+
   const hasCookies = fs.existsSync(COOKIES_PATH);
   const cookieArgs = hasCookies ? ['--cookies', COOKIES_PATH] : [];
 
@@ -214,16 +217,23 @@ async function downloadYouTubeTrack(input, customTitle = '', customArtist = '') 
     }
     if (isYouTubeUrl) {
       const ytTitle = customTitle.trim() || await getYouTubeTitle(rawInput);
-      if (ytTitle) attempts.push([...baseArgs, `scsearch1:${ytTitle}`]);
+      if (ytTitle) attempts.push([...baseArgs, ...searchFilter, `scsearch3:${ytTitle}`]);
       if (!hasCookies) {
         attempts.push([...baseArgs, '--extractor-args', 'youtube:player_client=android,tv_embedded', rawInput]);
       }
     }
   } else if (hasCookies) {
-    attempts.push([...baseArgs, ...cookieArgs, '--extractor-args', 'youtube:player_client=android,tv_embedded', `ytsearch1:${rawInput}`]);
-    attempts.push([...baseArgs, `scsearch1:${rawInput}`]);
+    attempts.push([...baseArgs, ...cookieArgs, ...searchFilter, '--extractor-args', 'youtube:player_client=android,tv_embedded', `ytsearch3:${rawInput}`]);
+    attempts.push([...baseArgs, ...searchFilter, `scsearch5:${rawInput}`]);
   } else {
-    attempts.push([...baseArgs, `scsearch1:${rawInput}`]);
+    attempts.push([...baseArgs, ...searchFilter, `scsearch5:${rawInput}`]);
+  }
+
+  if (!isUrl) {
+    const shortQ = rawInput.split(/\s+/).slice(0, 2).join(' ');
+    if (shortQ && shortQ !== rawInput) {
+      attempts.push([...baseArgs, ...searchFilter, `scsearch5:${shortQ}`]);
+    }
   }
 
   let out = '';
@@ -234,63 +244,84 @@ async function downloadYouTubeTrack(input, customTitle = '', customArtist = '') 
       lastErr = null;
       break;
     } catch (e) {
+      // --max-downloads 1 başarıyla indirince bazen çıkış kodu 101 dönebilir; dosya indiyse başarılı say
+      const downloaded = fs.readdirSync(UP).filter(f => f.startsWith(id + '.') && !f.endsWith('.part'));
+      if (downloaded.length) {
+        lastErr = null;
+        break;
+      }
       lastErr = e;
     }
   }
-  if (lastErr) throw lastErr;
 
-  const lines = out.trim().split(/\r?\n/).filter(Boolean);
-  const info = JSON.parse(lines[lines.length - 1]);
-
-  const files = fs.readdirSync(UP).filter(f => f.startsWith(id + '.'));
-  if (!files.length) throw new Error('Ses dosyası oluşturulamadı.');
+  const files = fs.readdirSync(UP).filter(f => f.startsWith(id + '.') && !f.endsWith('.part'));
+  if (!files.length) {
+    if (lastErr) throw lastErr;
+    throw new Error('Ses dosyası oluşturulamadı.');
+  }
   const filename = files[0];
+
+  let info = {};
+  try {
+    const lines = out.trim().split(/\r?\n/).filter(l => l.trim().startsWith('{'));
+    if (lines.length) info = JSON.parse(lines[lines.length - 1]);
+  } catch {}
+
+  const title = customTitle.trim() || info.title || rawInput.slice(0, 60) || 'Kozağaç FM Eseri';
+  const artist = customArtist.trim() || info.uploader || info.channel || 'Burdur / Ege Yöresi';
+
+  // Aynı eser zaten arşivde varsa indirilen kopyayı sil ve mevcut eseri döndürme
+  const normNew = normTitle(title);
+  if (!isUrl && normNew && s.tracks.some(t => normTitle(t.title) === normNew)) {
+    try { fs.unlinkSync(path.join(UP, filename)); } catch {}
+    throw new Error('Aynı eser zaten arşivde mevcut: ' + title);
+  }
 
   return {
     id,
     type: 'file',
     url: '/media/' + filename,
-    title: customTitle.trim() || info.title || 'Kozağaç FM Eseri',
-    artist: customArtist.trim() || info.uploader || info.channel || 'Burdur / Teke Yöresi',
+    title,
+    artist,
     dur: Math.round(Number(info.duration) || 0),
     local: true
   };
 }
 
 const DEFAULT_LOCAL_SONGS = [
-  'Burdur Gurbet Havası uzun hava',
-  'Avşar Beyleri bozlak uzun hava Burdur',
-  'Teke Yöresi Gurbet Havası uzun hava',
-  'Ege Yöresi Uzun Hava Özay Gönlüm',
-  'Dirmil Yaylası Gurbet Havası Burdur',
-  'Koca Arap Zeybeği ve Uzun Hava Ege',
-  'Burdur Boğaz Havası uzun hava',
-  'Neşet Ertaş Bozlak uzun hava',
-  'Aydın Ege Gurbet Havası uzun hava',
-  'Sümer Ezgü Burdur Gurbet Havası uzun hava'
+  'Burdur gurbet havası',
+  'Teke yöresi uzun hava',
+  'Neşet Ertaş bozlak',
+  'Özay Gönlüm uzun hava',
+  'Sümer Ezgü Burdur',
+  'Ege uzun hava',
+  'Muharrem Ertaş bozlak',
+  'Burdur zeybek',
+  'Hacı Taşan bozlak',
+  'Çekiç Ali bozlak'
 ];
 
 const EXTRA_REGIONAL_POOL = [
-  'Burdur Gurbet Havası cura uzun hava',
-  'Teke Yöresi Uzun Hava boğaz havası',
-  'Denizli Acıpayam Gurbet Havası uzun hava',
-  'Muğla Fethiye Gurbet Havası uzun hava',
-  'Burdur Çavdır Kozağaç uzun hava',
-  'Ege Uzun Hava bozlak bağlama',
-  'Muharrem Ertaş Bozlak uzun hava',
-  'Çekiç Ali Bozlak uzun hava',
-  'Hacı Taşan Bozlak uzun hava',
-  'Afyonkarahisar Uzun Hava bozlak',
-  'Uşak Ege Gurbet Havası uzun hava',
-  'İzmir Aydın Ege Uzun Hava',
-  'Isparta Teke Yöresi Gurbet Havası',
-  'Antalya Korkuteli Yayla Uzun Havası',
-  'Hayri Dev cura gurbet havası',
-  'Özay Gönlüm Denizli uzun hava',
-  'Tolga Çandar Ege uzun hava',
-  'Serenler Zeybeği Burdur türküsü',
-  'Dirmilcikden Gider Yaylanın Yolu Burdur',
-  'Kerimoğlu Zeybeği Muğla Ege'
+  'Burdur türküsü',
+  'Dirmil sipsi',
+  'Teke zortlatması',
+  'Ege zeybeği',
+  'Gurbet havası bağlama',
+  'Uzun hava bağlama',
+  'Bozlak uzun hava',
+  'Tolga Çandar Ege',
+  'Serenler zeybeği',
+  'Kerimoğlu zeybeği',
+  'Harmandalı zeybeği',
+  'Çökertme türküsü',
+  'Hayri Dev cura',
+  'Denizli türküsü',
+  'Muğla türküsü',
+  'Isparta türküsü',
+  'Antalya türküsü',
+  'Afyon türküsü',
+  'Aydın zeybeği',
+  'Kırşehir bozlak'
 ];
 
 async function seedDefaultSongs() {
@@ -363,10 +394,12 @@ async function discoverNewRegionalSong() {
     }
 
     if (!query) {
-      const remaining = EXTRA_REGIONAL_POOL.filter(q => !s.autoPicked.includes(q));
-      if (remaining.length) {
-        query = remaining[Math.floor(Math.random() * remaining.length)];
+      let remaining = EXTRA_REGIONAL_POOL.filter(q => !s.autoPicked.includes(q));
+      if (!remaining.length) {
+        s.autoPicked = [];
+        remaining = EXTRA_REGIONAL_POOL;
       }
+      query = remaining[Math.floor(Math.random() * remaining.length)];
     }
 
     if (!query) return null;
@@ -738,8 +771,11 @@ setInterval(() => {
   if (!s.on) return;
   if (!now) {
     if (s.tracks.length > 0) next();
-  } else if (now.track.dur > 0 && Date.now() - now.start > (now.track.dur + 2) * 1000) {
-    next();
+  } else {
+    const maxDur = now.track.dur > 0 ? (now.track.dur + 2) : 360;
+    if (Date.now() - now.start > maxDur * 1000) {
+      next();
+    }
   }
   const trHour = new Date(Date.now() + 3 * 3600 * 1000);
   const h = trHour.toISOString().slice(0, 13);
@@ -796,6 +832,14 @@ const limit = (k, n) => {
   hits.set(k, (hits.get(k) || 0) + 1);
   return hits.get(k) > n;
 };
+
+app.post('/api/ended', (req, res) => {
+  const id = String(req.body?.id || '');
+  if (now && now.track.id === id && Date.now() - now.start > 15000) {
+    next();
+  }
+  res.json({});
+});
 
 app.post('/api/like', (req, res) => {
   if (!now) return res.json({ likes });
@@ -949,9 +993,10 @@ app.listen(PORT, () => {
   console.log('  Kurucu Sifresi: ' + s.pass);
   console.log('==============================================');
   refreshWeather(true);
+  if (s.tracks.length > 0 && s.on) {
+    next();
+  }
   if (s.tracks.length < 10) {
     seedDefaultSongs();
-  } else if (s.on) {
-    next();
   }
 });
