@@ -657,6 +657,9 @@ const app = express();
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '50kb' }));
 app.use(express.static(path.join(__dirname, 'public')));
+for (const f of ['index.html', 'logo.svg', 'manifest.json', 'sw.js', 'icon-192.png', 'icon-512.png']) {
+  app.get('/' + (f === 'index.html' ? '' : f), (req, res) => res.sendFile(path.join(__dirname, f)));
+}
 app.use('/media', express.static(UP, { acceptRanges: true }));
 
 app.get('/api/state', (req, res) => res.json(pub()));
