@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
+const { Readable } = require('stream');
 const { MsEdgeTTS, OUTPUT_FORMAT } = require('msedge-tts');
 
 const DATA = process.env.DATA_DIR || path.join(__dirname, 'data');
@@ -43,7 +44,8 @@ let s = {
   autoPicked: [],
   history: [],
   recentIds: [],
-  greetings: []
+  greetings: [],
+  relay: null
 };
 
 try {
@@ -108,6 +110,7 @@ function pub() {
     upcoming,
     history: (s.history || []).slice(0, 6),
     greetings: (s.greetings || []).slice(0, 5),
+    relay: s.relay || null,
     now: s.on ? now : null,
     ann: s.on && ann && Date.now() - ann.at < 120000 ? { id: ann.id, text: ann.text, at: ann.at } : null
   };
@@ -607,7 +610,29 @@ async function works(t) {
   }
 }
 
+function makeRelayNow() {
+  if (!s.relay || !s.relay.url) return null;
+  const label = s.relay.name + (s.relay.freq ? ` (${s.relay.freq})` : '');
+  return {
+    track: {
+      id: 'relay_' + crypto.createHash('md5').update(s.relay.url).digest('hex').slice(0, 8),
+      type: 'relay',
+      url: '/api/relay-stream?v=' + Date.now(),
+      title: label,
+      artist: 'Canlı Radyo Bağlantısı',
+      dur: 0,
+      local: false
+    },
+    start: Date.now()
+  };
+}
+
 async function next(forced) {
+  if (s.relay && !forced) {
+    now = makeRelayNow();
+    broadcast();
+    return;
+  }
   if (busy) return;
   busy = true;
   try {
@@ -997,7 +1022,12 @@ function tts(a) {
 
 setInterval(() => {
   if (!s.on) return;
-  if (!now) {
+  if (s.relay) {
+    if (!now || now.track.type !== 'relay') {
+      now = makeRelayNow();
+      broadcast();
+    }
+  } else if (!now) {
     if (s.tracks.length > 0) next();
   } else {
     const maxDur = now.track.dur > 0 ? (now.track.dur + 2) : 360;
@@ -1037,6 +1067,31 @@ app.use('/media', (req, res, nextFn) => {
 }, express.static(UP, { acceptRanges: true }));
 
 app.get('/api/state', (req, res) => res.json(pub()));
+
+app.get('/api/relay-stream', async (req, res) => {
+  if (!s.relay || !s.relay.url) return res.sendStatus(404);
+  const ac = new AbortController();
+  req.on('close', () => ac.abort());
+  try {
+    const upstream = await fetch(s.relay.url, {
+      headers: { 'User-Agent': 'Mozilla/5.0 (Kozağaç FM Relay)', 'Icy-MetaData': '0' },
+      redirect: 'follow',
+      signal: ac.signal
+    });
+    if (!upstream.ok || !upstream.body) return res.sendStatus(502);
+    const ct = upstream.headers.get('content-type') || 'audio/mpeg';
+    res.writeHead(200, {
+      'Content-Type': ct,
+      'Cache-Control': 'no-cache, no-store',
+      'Access-Control-Allow-Origin': '*'
+    });
+    const nodeStream = Readable.fromWeb(upstream.body);
+    nodeStream.on('error', () => { try { res.end(); } catch {} });
+    nodeStream.pipe(res);
+  } catch {
+    if (!res.headersSent) res.sendStatus(502);
+  }
+});
 
 app.get('/api/events', (req, res) => {
   res.writeHead(200, {
@@ -1219,6 +1274,56 @@ app.post('/api/admin', auth, async (req, res) => {
     }
     if (a === 'say' && v.text) announce(String(v.text).slice(0, 1500));
     if (a === 'ad') producerAd(true, String(v.text || ''));
+    let radioResults = null;
+    if (a === 'search_radio') {
+      const q = String(v.q || '').trim();
+      const apiBase = 'https://de1.api.radio-browser.info/json/stations/search';
+      const params = new URLSearchParams({
+        countrycode: 'TR',
+        hidebroken: 'true',
+        order: 'clickcount',
+        reverse: 'true',
+        limit: '15'
+      });
+      if (q) params.set('name', q);
+      const r = await fetch(`${apiBase}?${params.toString()}`, {
+        headers: { 'User-Agent': 'KozagacFM/1.0' },
+        signal: AbortSignal.timeout(8000)
+      });
+      let list = r.ok ? await r.json() : [];
+      if (!list.length && q) {
+        const p2 = new URLSearchParams({ hidebroken: 'true', order: 'clickcount', reverse: 'true', limit: '15', name: q });
+        const r2 = await fetch(`${apiBase}?${p2.toString()}`, {
+          headers: { 'User-Agent': 'KozagacFM/1.0' },
+          signal: AbortSignal.timeout(8000)
+        });
+        if (r2.ok) list = await r2.json();
+      }
+      radioResults = (list || [])
+        .filter(x => x.url_resolved || x.url)
+        .map(x => ({
+          name: x.name || 'Radyo',
+          url: x.url_resolved || x.url,
+          bitrate: x.bitrate || 0,
+          codec: x.codec || '',
+          tags: (x.tags || '').split(',').slice(0, 3).join(', ')
+        }));
+    }
+    if (a === 'relay') {
+      const rUrl = String(v.url || '').trim();
+      if (rUrl) {
+        s.relay = {
+          name: String(v.name || 'Canlı Radyo').trim().slice(0, 60),
+          url: rUrl,
+          freq: String(v.freq || '').trim().slice(0, 20)
+        };
+        now = makeRelayNow();
+      } else {
+        s.relay = null;
+        now = null;
+        await next();
+      }
+    }
     if (a === 'approve' || a === 'reject') {
       const m = s.inbox.find(x => x.id === id);
       if (m && a === 'approve') {
@@ -1231,7 +1336,7 @@ app.post('/api/admin', auth, async (req, res) => {
     save();
     broadcast();
     const { pass, ...rest } = s;
-    res.json({ ...rest, now, listeners: clients.size, seeding });
+    res.json({ ...rest, now, listeners: clients.size, seeding, ...(radioResults ? { radioResults } : {}) });
   } catch (e) {
     console.error('Admin işlem hatası:', e.message);
     res.status(422).json({ error: e.message || 'İşlem başarısız.' });
