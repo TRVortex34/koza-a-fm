@@ -5,6 +5,8 @@ const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 const { Readable } = require('stream');
+const http = require('http');
+const https = require('https');
 const { MsEdgeTTS, OUTPUT_FORMAT } = require('msedge-tts');
 
 const DATA = process.env.DATA_DIR || path.join(__dirname, 'data');
@@ -732,62 +734,185 @@ function wmoIcon(code) {
   return '⛈️';
 }
 
+async function fetchWeatherFromGemini() {
+  const apiKey = (s.geminiKey || process.env.GEMINI_API_KEY || '').trim();
+  if (!apiKey || aiKeyInvalid) return null;
+  try {
+    const prompt =
+      `Burdur/Çavdır/Kozağaç ve Burdur Merkez için şu anki güncel hava durumunu ve 3 günlük tahmini araştır.\n` +
+      `SADECE aşağıdaki geçerli JSON formatında yanıt ver, başka hiçbir açıklama veya markdown ekleme:\n` +
+      `{"kozagac":{"temp":10,"feels":9,"hum":65,"sky":"az bulutlu","icon":"🌤️","wind":12,"max":14,"min":4,"sunrise":"07:50","sunset":"17:45","tomSky":"parçalı bulutlu","tomMax":13,"tomMin":3,"days":[{"label":"Bugün","icon":"🌤️","sky":"az bulutlu","min":4,"max":14},{"label":"Yarın","icon":"⛅","sky":"parçalı bulutlu","min":3,"max":13},{"label":"Ertesi Gün","icon":"☀️","sky":"açık","min":2,"max":15}]},"burdur":{"temp":11,"feels":10,"hum":60,"wind":10,"sky":"az bulutlu","icon":"🌤️","max":15,"min":5}}`;
+
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        tools: [{ google_search: {} }]
+      }),
+      signal: AbortSignal.timeout(12000)
+    });
+    if (!r.ok) {
+      if (r.status === 400 || r.status === 401 || r.status === 403) aiKeyInvalid = true;
+      return null;
+    }
+    const j = await r.json();
+    const txt = j?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';
+    const m = txt.match(/\{[\s\S]*\}/);
+    if (!m) return null;
+    const parsed = JSON.parse(m[0]);
+    if (parsed?.kozagac && parsed?.burdur) {
+      parsed.updatedAt = Date.now();
+      return parsed;
+    }
+  } catch (e) {
+    console.error('Gemini hava durumu hatası:', e.message);
+  }
+  return null;
+}
+
+async function fetchWeatherFromWttr() {
+  try {
+    const [kRes, bRes] = await Promise.all([
+      fetch('https://wttr.in/37.16,29.69?format=j1', { headers: { 'User-Agent': 'curl/7.88.1' }, signal: AbortSignal.timeout(8000) }),
+      fetch('https://wttr.in/Burdur,Turkey?format=j1', { headers: { 'User-Agent': 'curl/7.88.1' }, signal: AbortSignal.timeout(8000) })
+    ]);
+    if (!kRes.ok || !bRes.ok) return null;
+    const k = await kRes.json();
+    const b = await bRes.json();
+    const kc = k.current_condition?.[0];
+    const bc = b.current_condition?.[0];
+    if (!kc || !bc) return null;
+    const dayLabels = ['Bugün', 'Yarın', 'Ertesi Gün'];
+    const mapDesc = d => {
+      const s0 = String(d || '').toLowerCase();
+      if (s0.includes('sun') || s0.includes('clear')) return ['açık ve güneşli', '☀️'];
+      if (s0.includes('partly')) return ['az bulutlu', '🌤️'];
+      if (s0.includes('cloud') || s0.includes('overcast')) return ['çok bulutlu', '☁️'];
+      if (s0.includes('rain') || s0.includes('shower') || s0.includes('drizzle')) return ['yağmurlu', '🌧️'];
+      if (s0.includes('snow') || s0.includes('sleet')) return ['kar yağışlı', '❄️'];
+      if (s0.includes('fog') || s0.includes('mist')) return ['sisli ve puslu', '🌫️'];
+      return ['parçalı bulutlu', '🌤️'];
+    };
+    const [kSky, kIcon] = mapDesc(kc.weatherDesc?.[0]?.value);
+    const [bSky, bIcon] = mapDesc(bc.weatherDesc?.[0]?.value);
+    const kDays = (k.weather || []).slice(0, 3);
+    const [tSky] = mapDesc(kDays[1]?.hourly?.[4]?.weatherDesc?.[0]?.value);
+
+    return {
+      updatedAt: Date.now(),
+      kozagac: {
+        temp: Math.round(Number(kc.temp_C) || 0),
+        feels: Math.round(Number(kc.FeelsLikeC) || Number(kc.temp_C) || 0),
+        hum: Math.round(Number(kc.humidity) || 0),
+        sky: kSky,
+        icon: kIcon,
+        wind: Math.round(Number(kc.windspeedKmph) || 0),
+        max: Math.round(Number(kDays[0]?.maxtempC) || Number(kc.temp_C) || 0),
+        min: Math.round(Number(kDays[0]?.mintempC) || Number(kc.temp_C) || 0),
+        sunrise: kDays[0]?.astronomy?.[0]?.sunrise || '--:--',
+        sunset: kDays[0]?.astronomy?.[0]?.sunset || '--:--',
+        tomSky: tSky,
+        tomMax: Math.round(Number(kDays[1]?.maxtempC) || Number(kc.temp_C) || 0),
+        tomMin: Math.round(Number(kDays[1]?.mintempC) || Number(kc.temp_C) || 0),
+        days: kDays.map((d, i) => {
+          const [ds, di] = mapDesc(d.hourly?.[4]?.weatherDesc?.[0]?.value);
+          return {
+            label: dayLabels[i] || `Gün ${i + 1}`,
+            icon: di,
+            sky: ds,
+            min: Math.round(Number(d.mintempC) || 0),
+            max: Math.round(Number(d.maxtempC) || 0)
+          };
+        })
+      },
+      burdur: {
+        temp: Math.round(Number(bc.temp_C) || 0),
+        feels: Math.round(Number(bc.FeelsLikeC) || Number(bc.temp_C) || 0),
+        hum: Math.round(Number(bc.humidity) || 0),
+        wind: Math.round(Number(bc.windspeedKmph) || 0),
+        sky: bSky,
+        icon: bIcon,
+        max: Math.round(Number(b.weather?.[0]?.maxtempC) || Number(bc.temp_C) || 0),
+        min: Math.round(Number(b.weather?.[0]?.mintempC) || Number(bc.temp_C) || 0)
+      }
+    };
+  } catch (e) {
+    console.error('wttr.in hava durumu hatası:', e.message);
+    return null;
+  }
+}
+
 async function refreshWeather(force = false) {
   if (!force && weatherCache.data && Date.now() - weatherCache.at < 15 * 60 * 1000) {
     return weatherCache.data;
   }
+  let data = null;
+
+  // 1. Öncelik: Open-Meteo
   try {
     const [kozagacRes, burdurRes] = await Promise.all([
-      fetch('https://api.open-meteo.com/v1/forecast?latitude=37.16&longitude=29.69&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min,weather_code,sunrise,sunset&timezone=Europe%2FIstanbul&forecast_days=3', { signal: AbortSignal.timeout(8000) }),
-      fetch('https://api.open-meteo.com/v1/forecast?latitude=37.72&longitude=30.29&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min,weather_code&timezone=Europe%2FIstanbul&forecast_days=2', { signal: AbortSignal.timeout(8000) })
+      fetch('https://api.open-meteo.com/v1/forecast?latitude=37.16&longitude=29.69&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min,weather_code,sunrise,sunset&timezone=Europe%2FIstanbul&forecast_days=3', { signal: AbortSignal.timeout(10000) }),
+      fetch('https://api.open-meteo.com/v1/forecast?latitude=37.72&longitude=30.29&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min,weather_code&timezone=Europe%2FIstanbul&forecast_days=2', { signal: AbortSignal.timeout(10000) })
     ]);
-    const k = await kozagacRes.json();
-    const b = await burdurRes.json();
-    const hhmm = iso => (iso && iso.includes('T')) ? iso.split('T')[1].slice(0, 5) : '--:--';
-    const dayLabels = ['Bugün', 'Yarın', 'Ertesi Gün'];
-
-    const data = {
-      updatedAt: Date.now(),
-      kozagac: {
-        temp: Math.round(k.current.temperature_2m),
-        feels: Math.round(k.current.apparent_temperature ?? k.current.temperature_2m),
-        hum: Math.round(k.current.relative_humidity_2m ?? 0),
-        sky: wmoText(k.current.weather_code),
-        icon: wmoIcon(k.current.weather_code),
-        wind: Math.round(k.current.wind_speed_10m),
-        max: Math.round(k.daily.temperature_2m_max[0]),
-        min: Math.round(k.daily.temperature_2m_min[0]),
-        sunrise: hhmm(k.daily.sunrise?.[0]),
-        sunset: hhmm(k.daily.sunset?.[0]),
-        tomSky: wmoText(k.daily.weather_code[1]),
-        tomMax: Math.round(k.daily.temperature_2m_max[1]),
-        tomMin: Math.round(k.daily.temperature_2m_min[1]),
-        days: [0, 1, 2].map(i => ({
-          label: dayLabels[i],
-          icon: wmoIcon(k.daily.weather_code[i]),
-          sky: wmoText(k.daily.weather_code[i]),
-          min: Math.round(k.daily.temperature_2m_min[i]),
-          max: Math.round(k.daily.temperature_2m_max[i])
-        }))
-      },
-      burdur: {
-        temp: Math.round(b.current.temperature_2m),
-        feels: Math.round(b.current.apparent_temperature ?? b.current.temperature_2m),
-        hum: Math.round(b.current.relative_humidity_2m ?? 0),
-        wind: Math.round(b.current.wind_speed_10m ?? 0),
-        sky: wmoText(b.current.weather_code),
-        icon: wmoIcon(b.current.weather_code),
-        max: Math.round(b.daily.temperature_2m_max[0]),
-        min: Math.round(b.daily.temperature_2m_min[0])
+    if (kozagacRes.ok && burdurRes.ok) {
+      const k = await kozagacRes.json();
+      const b = await burdurRes.json();
+      if (k?.current && b?.current && k?.daily && b?.daily) {
+        const hhmm = iso => (iso && iso.includes('T')) ? iso.split('T')[1].slice(0, 5) : '--:--';
+        const dayLabels = ['Bugün', 'Yarın', 'Ertesi Gün'];
+        data = {
+          updatedAt: Date.now(),
+          kozagac: {
+            temp: Math.round(k.current.temperature_2m),
+            feels: Math.round(k.current.apparent_temperature ?? k.current.temperature_2m),
+            hum: Math.round(k.current.relative_humidity_2m ?? 0),
+            sky: wmoText(k.current.weather_code),
+            icon: wmoIcon(k.current.weather_code),
+            wind: Math.round(k.current.wind_speed_10m),
+            max: Math.round(k.daily.temperature_2m_max[0]),
+            min: Math.round(k.daily.temperature_2m_min[0]),
+            sunrise: hhmm(k.daily.sunrise?.[0]),
+            sunset: hhmm(k.daily.sunset?.[0]),
+            tomSky: wmoText(k.daily.weather_code[1]),
+            tomMax: Math.round(k.daily.temperature_2m_max[1]),
+            tomMin: Math.round(k.daily.temperature_2m_min[1]),
+            days: [0, 1, 2].map(i => ({
+              label: dayLabels[i],
+              icon: wmoIcon(k.daily.weather_code[i]),
+              sky: wmoText(k.daily.weather_code[i]),
+              min: Math.round(k.daily.temperature_2m_min[i]),
+              max: Math.round(k.daily.temperature_2m_max[i])
+            }))
+          },
+          burdur: {
+            temp: Math.round(b.current.temperature_2m),
+            feels: Math.round(b.current.apparent_temperature ?? b.current.temperature_2m),
+            hum: Math.round(b.current.relative_humidity_2m ?? 0),
+            wind: Math.round(b.current.wind_speed_10m ?? 0),
+            sky: wmoText(b.current.weather_code),
+            icon: wmoIcon(b.current.weather_code),
+            max: Math.round(b.daily.temperature_2m_max[0]),
+            min: Math.round(b.daily.temperature_2m_min[0])
+          }
+        };
       }
-    };
+    }
+  } catch (e) {
+    console.error('Open-Meteo hava durumu hatası:', e.message);
+  }
+
+  // 2. Yedek: wttr.in
+  if (!data) data = await fetchWeatherFromWttr();
+
+  // 3. Yedek: Gemini AI (Google Search destekli canlı hava durumu)
+  if (!data) data = await fetchWeatherFromGemini();
+
+  if (data) {
     weatherCache = { at: Date.now(), data };
     broadcast();
-    return data;
-  } catch (e) {
-    console.error('Hava durumu güncellenemedi:', e.message);
-    return weatherCache.data;
   }
+  return weatherCache.data;
 }
 
 async function fetchWeatherScript() {
@@ -796,13 +921,39 @@ async function fetchWeatherScript() {
     return 'Şimdi hava durumu. Kozağaç, Çavdır ve Burdur çevresinde mevsim normallerinde bir hava bekleniyor.';
   }
   const k = w.kozagac, b = w.burdur;
-  return (
+  const fallback =
     `Şimdi ise detaylı hava durumu. ` +
     `Kozağaç ve Çavdır çevresinde hava şu an ${k.sky}, sıcaklık ${k.temp} derece, hissedilen ${k.feels} derece, nem oranı yüzde ${k.hum}, rüzgar saatte ${k.wind} kilometre hızla esiyor. ` +
     `Gün içinde en yüksek sıcaklık ${k.max}, gece en düşük ${k.min} derece bekleniyor. ` +
     `Burdur il merkezinde ise hava ${b.sky}, sıcaklık ${b.temp} derece, nem yüzde ${b.hum}; gün içinde en yüksek ${b.max}, en düşük ${b.min} derece ölçülecek. ` +
-    `Yarın Kozağaç ve Çavdır genelinde havanın ${k.tomSky}, sıcaklıkların en düşük ${k.tomMin}, en yüksek ${k.tomMax} derece civarında seyretmesi öngörülüyor.`
-  );
+    `Yarın Kozağaç ve Çavdır genelinde havanın ${k.tomSky}, sıcaklıkların en düşük ${k.tomMin}, en yüksek ${k.tomMax} derece civarında seyretmesi öngörülüyor.`;
+
+  const apiKey = (s.geminiKey || process.env.GEMINI_API_KEY || '').trim();
+  if (!apiKey || aiKeyInvalid) return fallback;
+
+  try {
+    const prompt =
+      `Sen Kozağaç FM radyo spikerisin. Aşağıdaki canlı meteoroloji verilerini kullanarak TRT Radyo üslubunda, doğal ve akıcı 25-30 saniyelik (yaklaşık 60-75 kelime) bir hava durumu bülteni yaz.\n` +
+      `Sadece spikerin okuyacağı düz metni yaz; başlık, emoji veya yıldız kullanma.\n` +
+      `Veriler: Kozağaç/Çavdır şu an ${k.sky}, ${k.temp}°C (hissedilen ${k.feels}°C), nem %${k.hum}, rüzgar ${k.wind} km/s, gün içi ${k.min}°/${k.max}°C. Yarın ${k.tomSky}, ${k.tomMin}°/${k.tomMax}°C. Burdur merkez şu an ${b.sky}, ${b.temp}°C, nem %${b.hum}, gün içi ${b.min}°/${b.max}°C.`;
+
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
+      signal: AbortSignal.timeout(8000)
+    });
+    if (r.ok) {
+      const j = await r.json();
+      const txt = j?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+      if (txt && txt.length > 30) return txt.replace(/[*#_]/g, '');
+    } else if (r.status === 400 || r.status === 401 || r.status === 403) {
+      aiKeyInvalid = true;
+    }
+  } catch (e) {
+    console.error('AI hava durumu metni hatası:', e.message);
+  }
+  return fallback;
 }
 
 function announce(text) {
@@ -1044,6 +1195,7 @@ setInterval(() => {
 }, 1000);
 
 setInterval(() => refreshWeather(false), 15 * 60 * 1000);
+setInterval(() => { if (!weatherCache.data) refreshWeather(true); }, 60000);
 setInterval(() => {
   if (s.on && s.auto && s.queue.length < 4 && !seeding && !refilling) {
     ensureQueueBuffer(6);
@@ -1068,31 +1220,97 @@ app.use('/media', (req, res, nextFn) => {
 
 app.get('/api/state', (req, res) => res.json(pub()));
 
-app.get('/api/relay-stream', async (req, res) => {
-  if (!s.relay || !s.relay.url) return res.sendStatus(404);
-  const ac = new AbortController();
-  req.on('close', () => ac.abort());
-  try {
-    const upstream = await fetch(s.relay.url, {
-      headers: { 'User-Agent': 'Mozilla/5.0 (Kozağaç FM Relay)', 'Icy-MetaData': '0' },
-      redirect: 'follow',
-      signal: ac.signal
-    });
-    if (!upstream.ok || !upstream.body) return res.sendStatus(502);
-    let ct = (upstream.headers.get('content-type') || 'audio/mpeg').split(';')[0].trim();
-    if (/text\/html|mpegurl|json/i.test(ct)) return res.sendStatus(415);
-    if (!ct || ct === 'application/octet-stream') ct = 'audio/mpeg';
-    res.writeHead(200, {
-      'Content-Type': ct,
-      'Cache-Control': 'no-cache, no-store',
-      'Access-Control-Allow-Origin': '*'
-    });
-    const nodeStream = Readable.fromWeb(upstream.body);
-    nodeStream.on('error', () => { try { res.end(); } catch {} });
-    nodeStream.pipe(res);
-  } catch {
+function pipeRadioStream(targetUrl, res, req, depth = 0) {
+  if (depth > 5) {
     if (!res.headersSent) res.sendStatus(502);
+    return;
   }
+  let parsed;
+  try {
+    parsed = new URL(targetUrl);
+  } catch {
+    if (!res.headersSent) res.sendStatus(400);
+    return;
+  }
+
+  const lib = parsed.protocol === 'https:' ? https : http;
+  const upstreamReq = lib.get(
+    targetUrl,
+    {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+        'Icy-MetaData': '0',
+        'Accept': '*/*'
+      },
+      insecureHTTPParser: true,
+      rejectUnauthorized: false,
+      timeout: 12000
+    },
+    upstreamRes => {
+      const code = upstreamRes.statusCode || 0;
+      if ([301, 302, 303, 307, 308].includes(code) && upstreamRes.headers.location) {
+        upstreamRes.resume();
+        const nextUrl = new URL(upstreamRes.headers.location, targetUrl).href;
+        return pipeRadioStream(nextUrl, res, req, depth + 1);
+      }
+      if (code < 200 || code >= 300) {
+        upstreamRes.resume();
+        if (!res.headersSent) res.sendStatus(502);
+        return;
+      }
+
+      let ct = String(upstreamRes.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+
+      // Eğer .pls veya .m3u çalma listesi döndüyse içindeki gerçek ses linkini bulup ona bağlan
+      if (/mpegurl|scpls|pls|text\/plain/.test(ct) || /\.(pls|m3u8?)(\?|$)/i.test(parsed.pathname)) {
+        let body = '';
+        upstreamRes.setEncoding('utf8');
+        upstreamRes.on('data', ch => { if (body.length < 16384) body += ch; });
+        upstreamRes.on('end', () => {
+          const m = body.match(/https?:\/\/[^\s"'<>]+/i);
+          if (m && m[0] && !/\.m3u8(\?|$)/i.test(m[0])) {
+            return pipeRadioStream(m[0], res, req, depth + 1);
+          }
+          if (!res.headersSent) res.sendStatus(415);
+        });
+        return;
+      }
+
+      if (/text\/html|application\/json/.test(ct)) {
+        upstreamRes.resume();
+        if (!res.headersSent) res.sendStatus(415);
+        return;
+      }
+
+      if (!ct || ct === 'application/octet-stream') ct = 'audio/mpeg';
+
+      res.writeHead(200, {
+        'Content-Type': ct,
+        'Cache-Control': 'no-cache, no-store',
+        'Access-Control-Allow-Origin': '*',
+        'Connection': 'keep-alive'
+      });
+
+      upstreamRes.on('error', () => { try { res.end(); } catch {} });
+      upstreamRes.pipe(res);
+    }
+  );
+
+  upstreamReq.on('timeout', () => {
+    upstreamReq.destroy();
+    if (!res.headersSent) res.sendStatus(504);
+  });
+  upstreamReq.on('error', () => {
+    if (!res.headersSent) res.sendStatus(502);
+  });
+  req.on('close', () => {
+    try { upstreamReq.destroy(); } catch {}
+  });
+}
+
+app.get('/api/relay-stream', (req, res) => {
+  if (!s.relay || !s.relay.url) return res.sendStatus(404);
+  pipeRadioStream(s.relay.url, res, req, 0);
 });
 
 app.get('/api/events', (req, res) => {
