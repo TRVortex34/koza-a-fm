@@ -1079,7 +1079,9 @@ app.get('/api/relay-stream', async (req, res) => {
       signal: ac.signal
     });
     if (!upstream.ok || !upstream.body) return res.sendStatus(502);
-    const ct = upstream.headers.get('content-type') || 'audio/mpeg';
+    let ct = (upstream.headers.get('content-type') || 'audio/mpeg').split(';')[0].trim();
+    if (/text\/html|mpegurl|json/i.test(ct)) return res.sendStatus(415);
+    if (!ct || ct === 'application/octet-stream') ct = 'audio/mpeg';
     res.writeHead(200, {
       'Content-Type': ct,
       'Cache-Control': 'no-cache, no-store',
@@ -1300,7 +1302,11 @@ app.post('/api/admin', auth, async (req, res) => {
         if (r2.ok) list = await r2.json();
       }
       radioResults = (list || [])
-        .filter(x => x.url_resolved || x.url)
+        .filter(x => {
+          const u = String(x.url_resolved || x.url || '');
+          if (!u || x.hls === 1 || /\.m3u8(\?|$)/i.test(u)) return false;
+          return true;
+        })
         .map(x => ({
           name: x.name || 'Radyo',
           url: x.url_resolved || x.url,
