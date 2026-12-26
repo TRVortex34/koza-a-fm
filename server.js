@@ -191,6 +191,59 @@ async function getYouTubeTitle(url) {
   return '';
 }
 
+const JUNK_WORDS = /\b(remix|trap|drill|rap|hiphop|hip-hop|techno|house|dj|beat|type beat|phonk|nightcore|slowed|reverb|karaoke|podcast|haber|reklam|mixtape|club|edm|dubstep|lo-fi|lofi|tiktok)\b/i;
+const FOLK_WORDS = /(cura|sipsi|bağlama|baglama|türkü|turku|uzun hava|gurbet|bozlak|zeybek|teke|burdur|çavdır|cavdir|kozağaç|kozagac|dirmil|gölhisar|golhisar|altınyayla|altinyayla|fethiye|denizli|acıpayam|acipayam|muğla|mugla|ege|yayla|boğaz|bogaz|sabri|özdemir|ozdemir|hayri dev|özay|ozay|kadir türen|kadir turen|ramazan güngör|ramazan gungor|talip özkan|talip ozkan|sümer ezgü|sumer ezgu|ferhat erdem|salih urhan|tepeli hasan|uğur önür|ugur onur|hamdi özbay|hamdi ozbay|hisarlı|hisarli|neşet|neset|muharrem|hacı taşan|haci tasan|çekiç ali|cekic ali|mahalli|yöresi|yoresi|oyun havası|oyun havasi|serenler|kerimoğlu|kerimoglu|harmandalı|harmandali)/i;
+
+async function pickFreshSoundCloudUrl(query) {
+  try {
+    const out = await runYtDlp([
+      '--flat-playlist',
+      '--no-warnings',
+      '--socket-timeout', '10',
+      '--dump-json',
+      `scsearch12:${query}`
+    ], 20000);
+    const items = out.trim().split(/\r?\n/).map(l => {
+      try { return JSON.parse(l); } catch { return null; }
+    }).filter(Boolean);
+
+    const qTokens = query.toLowerCase().split(/\s+/).filter(w => w.length >= 3);
+
+    const fresh = items.filter(it => {
+      const dur = Number(it.duration) || 0;
+      if (dur > 0 && (dur < 60 || dur > 840)) return false;
+      const title = String(it.title || '');
+      const uploader = String(it.uploader || it.channel || '');
+      const hay = (title + ' ' + uploader).toLowerCase();
+
+      // Alakasız rap, remix, dj, podcast vb. kayıtları kesinlikle ele
+      if (JUNK_WORDS.test(hay)) return false;
+
+      // Başlık veya kanal adı mutlaka yöresel/halk müziği anahtar kelimesi veya aranan sanatçıyı içermeli
+      const hasFolk = FOLK_WORDS.test(hay);
+      const tokenHits = qTokens.filter(tk => hay.includes(tk)).length;
+      if (!hasFolk && tokenHits < 2) return false;
+
+      const norm = normTitle(title);
+      if (norm && s.tracks.some(t => normTitle(t.title) === norm)) return false;
+      return Boolean(it.url || it.webpage_url);
+    });
+
+    if (!fresh.length) return null;
+    // Beğenilen / popüler olanları öne almak için dinlenme veya beğeni sayısına göre sırala, ilk 3'ten seç
+    fresh.sort((a, b) => (Number(b.view_count || b.like_count || 0)) - (Number(a.view_count || a.like_count || 0)));
+    const chosen = fresh[Math.floor(Math.random() * Math.min(3, fresh.length))];
+    return {
+      url: chosen.webpage_url || chosen.url,
+      title: chosen.title || '',
+      artist: chosen.uploader || chosen.channel || '',
+      dur: Math.round(Number(chosen.duration) || 0)
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function downloadYouTubeTrack(input, customTitle = '', customArtist = '') {
   await ensureYtDlp();
   const rawInput = input.trim();
@@ -209,35 +262,44 @@ async function downloadYouTubeTrack(input, customTitle = '', customArtist = '') 
     '-o', outTpl
   ];
 
-  // 30 saniyelik önizlemeleri ve çok uzun kayıtları ele
-  const searchFilter = ['--match-filter', 'duration >= 60 & duration <= 900', '--max-downloads', '1'];
-
   const hasCookies = fs.existsSync(COOKIES_PATH);
   const cookieArgs = hasCookies ? ['--cookies', COOKIES_PATH] : [];
 
   const attempts = [];
+  let pickedMeta = null;
+
   if (isUrl) {
     if (hasCookies || !isYouTubeUrl) {
       attempts.push([...baseArgs, ...cookieArgs, rawInput]);
     }
     if (isYouTubeUrl) {
       const ytTitle = customTitle.trim() || await getYouTubeTitle(rawInput);
-      if (ytTitle) attempts.push([...baseArgs, ...searchFilter, `scsearch3:${ytTitle}`]);
+      if (ytTitle) {
+        pickedMeta = await pickFreshSoundCloudUrl(ytTitle);
+        if (pickedMeta?.url) attempts.push([...baseArgs, pickedMeta.url]);
+        else attempts.push([...baseArgs, `scsearch1:${ytTitle}`]);
+      }
       if (!hasCookies) {
         attempts.push([...baseArgs, '--extractor-args', 'youtube:player_client=android,tv_embedded', rawInput]);
       }
     }
-  } else if (hasCookies) {
-    attempts.push([...baseArgs, ...cookieArgs, ...searchFilter, '--extractor-args', 'youtube:player_client=android,tv_embedded', `ytsearch3:${rawInput}`]);
-    attempts.push([...baseArgs, ...searchFilter, `scsearch5:${rawInput}`]);
   } else {
-    attempts.push([...baseArgs, ...searchFilter, `scsearch5:${rawInput}`]);
-  }
-
-  if (!isUrl) {
-    const shortQ = rawInput.split(/\s+/).slice(0, 2).join(' ');
-    if (shortQ && shortQ !== rawInput) {
-      attempts.push([...baseArgs, ...searchFilter, `scsearch5:${shortQ}`]);
+    // Önce SoundCloud'dan arşivde olmayan taze bir eser URL'si seç
+    pickedMeta = await pickFreshSoundCloudUrl(rawInput);
+    if (!pickedMeta) {
+      const shortQ = rawInput.split(/\s+/).slice(0, 2).join(' ');
+      if (shortQ && shortQ !== rawInput) {
+        pickedMeta = await pickFreshSoundCloudUrl(shortQ);
+      }
+    }
+    if (pickedMeta?.url) {
+      attempts.push([...baseArgs, pickedMeta.url]);
+    }
+    if (hasCookies) {
+      attempts.push([...baseArgs, ...cookieArgs, '--extractor-args', 'youtube:player_client=android,tv_embedded', `ytsearch1:${rawInput}`]);
+    }
+    if (!pickedMeta && !hasCookies) {
+      throw new Error('Yöreye uygun temiz kayıt bulunamadı: ' + rawInput);
     }
   }
 
@@ -249,7 +311,6 @@ async function downloadYouTubeTrack(input, customTitle = '', customArtist = '') 
       lastErr = null;
       break;
     } catch (e) {
-      // --max-downloads 1 başarıyla indirince bazen çıkış kodu 101 dönebilir; dosya indiyse başarılı say
       const downloaded = fs.readdirSync(UP).filter(f => f.startsWith(id + '.') && !f.endsWith('.part'));
       if (downloaded.length) {
         lastErr = null;
@@ -272,10 +333,11 @@ async function downloadYouTubeTrack(input, customTitle = '', customArtist = '') 
     if (lines.length) info = JSON.parse(lines[lines.length - 1]);
   } catch {}
 
-  const title = customTitle.trim() || info.title || rawInput.slice(0, 60) || 'Kozağaç FM Eseri';
-  const artist = customArtist.trim() || info.uploader || info.channel || 'Burdur / Ege Yöresi';
+  const title = customTitle.trim() || info.title || pickedMeta?.title || rawInput.slice(0, 60) || 'Kozağaç FM Eseri';
+  const artist = customArtist.trim() || info.uploader || info.channel || pickedMeta?.artist || 'Burdur / Ege Yöresi';
+  const dur = Math.round(Number(info.duration) || Number(pickedMeta?.dur) || 0);
 
-  // Aynı eser zaten arşivde varsa indirilen kopyayı sil ve mevcut eseri döndürme
+  // Aynı eser zaten arşivde varsa indirilen kopyayı sil
   const normNew = normTitle(title);
   if (!isUrl && normNew && s.tracks.some(t => normTitle(t.title) === normNew)) {
     try { fs.unlinkSync(path.join(UP, filename)); } catch {}
@@ -288,49 +350,51 @@ async function downloadYouTubeTrack(input, customTitle = '', customArtist = '') 
     url: '/media/' + filename,
     title,
     artist,
-    dur: Math.round(Number(info.duration) || 0),
+    dur,
     local: true
   };
 }
 
 const DEFAULT_LOCAL_SONGS = [
-  'Hayri Dev uzun hava',
+  'Sabri Özdemir cura',
+  'Sabri Özdemir Burdur',
+  'Hayri Dev cura gurbet havası',
+  'Ramazan Güngör cura',
+  'Kadir Türen Burdur gurbet havası',
+  'Burdur Çavdır Kozağaç cura',
   'Özay Gönlüm uzun hava',
-  'Kadir Türen Burdur',
-  'Talip Özkan Ege',
-  'Ramazan Güngör gurbet havası',
-  'Sümer Ezgü Burdur',
-  'Hisarlı Ahmet uzun hava',
-  'Hamdi Özbay Muğla',
-  'Neşet Ertaş bozlak',
-  'Burdur mahalli uzun hava'
+  'Sümer Ezgü Burdur türküsü',
+  'Ferhat Erdem sipsi cura',
+  'Uğur Önür Teke yöresi'
 ];
 
 const EXTRA_REGIONAL_POOL = [
-  'Hayri Dev cura',
-  'Özay Gönlüm Denizli',
-  'Kadir Türen gurbet havası',
-  'Ramazan Güngör cura',
-  'Talip Özkan zeybek',
+  'Sabri Özdemir uzun hava',
+  'Sabri Özdemir gurbet havası',
+  'Sabri Özdemir Teke yöresi',
+  'Hayri Dev uzun hava',
+  'Hayri Dev Çameli cura',
+  'Ramazan Güngör gurbet havası',
+  'Kadir Türen Burdur',
+  'Dirmil sipsi cura havası',
+  'Gölhisar Burdur cura',
+  'Çavdır Burdur türküsü',
+  'Teke yöresi cura uzun hava',
+  'Teke yöresi boğaz havası',
   'Tepeli Hasan Burdur',
+  'Salih Urhan Burdur',
   'Ahmet Turgut Burdur',
   'Hüseyin Demir Burdur',
-  'Salih Urhan Burdur',
-  'Ferhat Erdem sipsi',
-  'Hisarlı Ahmet Kütahya',
-  'Hamdi Özbay Fethiye',
-  'Tolga Çandar Muğla',
-  'Ali Çakar Aydın',
-  'Burdur gurbet havası',
-  'Teke yöresi uzun hava',
-  'Dirmil sipsi cura',
-  'Ege mahalli uzun hava',
-  'Denizli Acıpayam uzun hava',
-  'Muğla Fethiye gurbet havası',
-  'Muharrem Ertaş bozlak',
-  'Hacı Taşan bozlak',
-  'Çekiç Ali bozlak',
-  'Ege zeybek türküsü'
+  'Burdur Serenler zeybeği',
+  'Burdur Dirmilcikden gider yaylanın yolu',
+  'Özay Gönlüm Denizli cura',
+  'Talip Özkan Ege bağlama',
+  'Hamdi Özbay Fethiye gurbet havası',
+  'Acıpayam Denizli cura',
+  'Fethiye Muğla gurbet havası',
+  'Sümer Ezgü Yayla Yolları',
+  'Uğur Önür Burdur türküsü',
+  'Neşet Ertaş bozlak uzun hava'
 ];
 
 async function seedDefaultSongs() {
@@ -340,11 +404,17 @@ async function seedDefaultSongs() {
   broadcast();
   try {
     await ensureYtDlp();
-    for (let i = 0; i < DEFAULT_LOCAL_SONGS.length; i++) {
-      const q = DEFAULT_LOCAL_SONGS[i];
+    const pool = [...DEFAULT_LOCAL_SONGS, ...EXTRA_REGIONAL_POOL];
+    for (let i = pool.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [pool[i], pool[j]] = [pool[j], pool[i]];
+    }
+    const picked = pool.slice(0, 10);
+    for (let i = 0; i < picked.length; i++) {
+      const q = picked[i];
       if (s.autoPicked.includes(q)) continue;
       try {
-        statusNote = `Yöre arşivi hazırlanıyor (${i + 1}/${DEFAULT_LOCAL_SONGS.length})...`;
+        statusNote = `Yöre arşivi hazırlanıyor (${i + 1}/${picked.length})...`;
         broadcast();
         const track = await downloadYouTubeTrack(q);
         s.tracks.push(track);
@@ -381,10 +451,10 @@ async function discoverNewRegionalSong() {
     if (apiKey) {
       try {
         const prompt =
-          `Sen Burdur, Çavdır, Kozağaç, Teke ve Ege Yöresi halk müziği konusunda uzman bir radyo müzik direktörüsün.\n` +
-          `SoundCloud veya YouTube'da kolayca bulunabilecek, daha önce çalmadığımız YENİ ve GERÇEK bir Burdur veya Ege Bölgesi MAHALLİ SANATÇISINA (örn. Hayri Dev, Kadir Türen, Ramazan Güngör, Özay Gönlüm, Talip Özkan, Hisarlı Ahmet, Hamdi Özbay, Tepeli Hasan, Salih Urhan vb.) ait UZUN HAVA, GURBET HAVASI, TÜRKÜ veya BOZLAK öner.\n` +
+          `Sen Burdur, Çavdır, Kozağaç, Dirmil, Gölhisar ve Teke Yöresi halk müziği konusunda uzman bir radyo müzik direktörüsün.\n` +
+          `SoundCloud'da kolayca bulunabilecek, daha önce çalmadığımız YENİ, GERÇEK ve SEVİLEN bir Kozağaç / Çavdır / Burdur / Teke Yöresi eseri (özellikle Sabri Özdemir, Hayri Dev, Ramazan Güngör, Kadir Türen, Özay Gönlüm, Sümer Ezgü, Ferhat Erdem, Uğur Önür, Tepeli Hasan, Salih Urhan, Hamdi Özbay gibi mahalli sanatçıların CURA, SİPSİ, GURBET HAVASI, BOĞAZ HAVASI veya TÜRKÜ kayıtları) öner.\n` +
           `Daha önce çalınanlar (bunları KESİNLİKLE tekrar önerme):\n${existingTitles.join(', ')}\n\n` +
-          `Sadece 2-4 kelimelik net arama terimini tek satırda yaz (örnek: "Hayri Dev gurbet havası" veya "Kadir Türen Burdur"). Başka hiçbir açıklama yazma.`;
+          `Sadece 2-4 kelimelik net arama terimini tek satırda yaz (örnek: "Sabri Özdemir cura" veya "Hayri Dev gurbet havası"). Başka hiçbir açıklama yazma.`;
 
         const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`, {
           method: 'POST',
@@ -435,10 +505,10 @@ async function ensureQueueBuffer(targetQueueSize = 6) {
   refilling = true;
   try {
     let tries = 0;
-    while (s.auto && s.queue.length < targetQueueSize && tries < 6) {
+    while (s.auto && s.queue.length < targetQueueSize && tries < 10) {
       tries++;
       const track = await discoverNewRegionalSong();
-      if (!track) break;
+      if (!track) continue;
       if (!now && s.on) await next();
     }
   } finally {
@@ -801,6 +871,29 @@ async function edgeTts(text, voiceName) {
   return { buf: Buffer.concat(chunks), type: 'audio/mpeg' };
 }
 
+async function googleFallbackTts(text) {
+  const words = String(text || '').replace(/\s+/g, ' ').trim().split(' ');
+  const chunks = [];
+  let cur = '';
+  for (const w of words) {
+    if ((cur + ' ' + w).trim().length > 175) {
+      if (cur) chunks.push(cur.trim());
+      cur = w;
+    } else {
+      cur = (cur + ' ' + w).trim();
+    }
+  }
+  if (cur) chunks.push(cur.trim());
+  const bufs = [];
+  for (const ch of chunks) {
+    const u = 'https://translate.google.com/translate_tts?ie=UTF-8&tl=tr&client=tw-ob&q=' + encodeURIComponent(ch);
+    const r = await fetch(u, { headers: { 'User-Agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(10000) });
+    if (!r.ok) throw new Error('Google TTS HTTP ' + r.status);
+    bufs.push(Buffer.from(await r.arrayBuffer()));
+  }
+  return { buf: Buffer.concat(bufs), type: 'audio/mpeg' };
+}
+
 function tts(a) {
   return (a.audio ||= (async () => {
     const apiKey = (s.geminiKey || process.env.GEMINI_API_KEY || '').trim();
@@ -814,7 +907,12 @@ function tts(a) {
     try {
       return await edgeTts(a.text, s.voice);
     } catch (e) {
-      console.error('Edge TTS hatası:', e.message);
+      console.error('Edge TTS yedeğe geçiyor:', e.message);
+    }
+    try {
+      return await googleFallbackTts(a.text);
+    } catch (e) {
+      console.error('Google TTS hatası:', e.message);
       return null;
     }
   })());
@@ -839,6 +937,11 @@ setInterval(() => {
 }, 1000);
 
 setInterval(() => refreshWeather(false), 15 * 60 * 1000);
+setInterval(() => {
+  if (s.on && s.auto && s.queue.length < 4 && !seeding && !refilling) {
+    ensureQueueBuffer(6);
+  }
+}, 45000);
 
 const app = express();
 app.set('trust proxy', 1);
