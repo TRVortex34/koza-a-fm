@@ -958,6 +958,7 @@ async function fetchWeatherScript() {
 
 function announce(text) {
   ann = { id: uid(), text, at: Date.now(), audio: null };
+  tts(ann).catch(() => {});
   broadcast();
 }
 
@@ -1085,87 +1086,132 @@ function pcmToWav(pcmBuf, sampleRate = 24000, channels = 1, bitDepth = 16) {
   return Buffer.concat([header, pcmBuf]);
 }
 
-async function geminiTts(text, voiceName, apiKey) {
-  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${encodeURIComponent(apiKey)}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [{ parts: [{ text: `TRT radyo haber spikeri gibi ciddi, akıcı ve doğal Türkçe diksiyonla oku:\n${text}` }] }],
-      generationConfig: {
-        responseModalities: ['AUDIO'],
-        speechConfig: {
-          voiceConfig: {
-            prebuiltVoiceConfig: { voiceName: voiceName || 'Kore' }
-          }
-        }
-      }
-    }),
-    signal: AbortSignal.timeout(30000)
-  });
-  if (!r.ok) throw new Error('Gemini TTS HTTP ' + r.status);
-  const j = await r.json();
-  const part = j?.candidates?.[0]?.content?.parts?.find(p => p.inlineData?.data);
-  if (!part) throw new Error('Gemini TTS ses verisi boş');
-  const raw = Buffer.from(part.inlineData.data, 'base64');
-  const mime = part.inlineData.mimeType || '';
-  if (/wav|mpeg|mp3|ogg/i.test(mime)) return { buf: raw, type: mime };
-  return { buf: pcmToWav(raw, 24000, 1, 16), type: 'audio/wav' };
-}
-
-async function edgeTts(text, voiceName) {
-  const engine = new MsEdgeTTS();
-  const v = /^tr-TR-\w+Neural$/.test(voiceName) ? voiceName : 'tr-TR-EmelNeural';
-  await engine.setMetadata(v, OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3);
-  const ratePct = Math.round(((s.rate || 1) - 1) * 100);
-  const rateStr = (ratePct >= 0 ? '+' : '') + ratePct + '%';
-  const { audioStream } = engine.toStream(text.replace(/[<>&]/g, ' '), { rate: rateStr });
-  const chunks = [];
-  for await (const chunk of audioStream) chunks.push(chunk);
-  return { buf: Buffer.concat(chunks), type: 'audio/mpeg' };
-}
-
-async function googleFallbackTts(text) {
-  const words = String(text || '').replace(/\s+/g, ' ').trim().split(' ');
+function splitSpeechChunks(text, maxLen = 420) {
+  const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return [];
+  if (clean.length <= maxLen) return [clean];
+  const sentences = clean.match(/[^.!?]+[.!?]*/g) || [clean];
   const chunks = [];
   let cur = '';
-  for (const w of words) {
-    if ((cur + ' ' + w).trim().length > 175) {
+  for (const sent of sentences) {
+    const part = sent.trim();
+    if (!part) continue;
+    if ((cur + ' ' + part).trim().length > maxLen) {
       if (cur) chunks.push(cur.trim());
-      cur = w;
+      if (part.length > maxLen) {
+        const words = part.split(' ');
+        cur = '';
+        for (const w of words) {
+          if ((cur + ' ' + w).trim().length > maxLen) {
+            if (cur) chunks.push(cur.trim());
+            cur = w;
+          } else {
+            cur = (cur + ' ' + w).trim();
+          }
+        }
+      } else {
+        cur = part;
+      }
     } else {
-      cur = (cur + ' ' + w).trim();
+      cur = (cur + ' ' + part).trim();
     }
   }
   if (cur) chunks.push(cur.trim());
-  const bufs = [];
-  for (const ch of chunks) {
-    const u = 'https://translate.google.com/translate_tts?ie=UTF-8&tl=tr&client=tw-ob&q=' + encodeURIComponent(ch);
-    const r = await fetch(u, { headers: { 'User-Agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(10000) });
-    if (!r.ok) throw new Error('Google TTS HTTP ' + r.status);
-    bufs.push(Buffer.from(await r.arrayBuffer()));
+  return chunks;
+}
+
+async function geminiTtsChunk(chunkText, voiceName, apiKey) {
+  let lastErr;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${encodeURIComponent(apiKey)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: `TRT radyo haber spikeri gibi ciddi, akıcı ve doğal Türkçe diksiyonla oku:\n${chunkText}` }] }],
+          generationConfig: {
+            responseModalities: ['AUDIO'],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: { voiceName: voiceName || 'Kore' }
+              }
+            }
+          }
+        }),
+        signal: AbortSignal.timeout(45000)
+      });
+      if (!r.ok) throw new Error('Gemini TTS HTTP ' + r.status);
+      const j = await r.json();
+      const part = j?.candidates?.[0]?.content?.parts?.find(p => p.inlineData?.data);
+      if (!part) throw new Error('Gemini TTS ses verisi boş');
+      const raw = Buffer.from(part.inlineData.data, 'base64');
+      // WAV başlığı (RIFF) varsa 44 bayt başlığı çıkarıp ham PCM olarak birleştir
+      if (raw.length > 44 && raw.subarray(0, 4).toString('ascii') === 'RIFF') {
+        return raw.subarray(44);
+      }
+      return raw;
+    } catch (e) {
+      lastErr = e;
+    }
   }
-  return { buf: Buffer.concat(bufs), type: 'audio/mpeg' };
+  throw lastErr;
+}
+
+async function geminiTts(text, voiceName, apiKey) {
+  const chunks = splitSpeechChunks(text, 420);
+  const pcmParts = [];
+  const pause = Buffer.alloc(24000 * 2 * 0.18); // Parçalar arası 180ms doğal nefes boşluğu
+  for (let i = 0; i < chunks.length; i++) {
+    const pcm = await geminiTtsChunk(chunks[i], voiceName, apiKey);
+    pcmParts.push(pcm);
+    if (i < chunks.length - 1) pcmParts.push(pause);
+  }
+  return { buf: pcmToWav(Buffer.concat(pcmParts), 24000, 1, 16), type: 'audio/wav' };
+}
+
+async function edgeTts(text, voiceName) {
+  const chunks = splitSpeechChunks(text, 450);
+  const v = /^tr-TR-\w+Neural$/.test(voiceName) ? voiceName : 'tr-TR-EmelNeural';
+  const ratePct = Math.round(((s.rate || 1) - 1) * 100);
+  const rateStr = (ratePct >= 0 ? '+' : '') + ratePct + '%';
+  const mp3Parts = [];
+  for (const ch of chunks) {
+    let okBuf = null;
+    for (let attempt = 0; attempt < 2 && !okBuf; attempt++) {
+      try {
+        const engine = new MsEdgeTTS();
+        await engine.setMetadata(v, OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3);
+        const safe = ch.replace(/[<>&"']/g, ' ');
+        const { audioStream } = engine.toStream(safe, { rate: rateStr });
+        const bufs = [];
+        for await (const b of audioStream) bufs.push(b);
+        if (bufs.length) okBuf = Buffer.concat(bufs);
+      } catch (e) {
+        if (attempt === 1) throw e;
+      }
+    }
+    if (okBuf) mp3Parts.push(okBuf);
+  }
+  return { buf: Buffer.concat(mp3Parts), type: 'audio/mpeg' };
 }
 
 function tts(a) {
   return (a.audio ||= (async () => {
     const apiKey = (s.geminiKey || process.env.GEMINI_API_KEY || '').trim();
-    if (s.voice?.startsWith('gemini:') && apiKey) {
+    // Öncelik: Her zaman 2. videodaki akıcı Stüdyo Spiker (Gemini Kore) sesi
+    if (apiKey) {
+      const gVoice = s.voice?.startsWith('gemini:') ? (s.voice.split(':')[1] || 'Kore') : 'Kore';
       try {
-        return await geminiTts(a.text, s.voice.split(':')[1] || 'Kore', apiKey);
+        return await geminiTts(a.text, gVoice, apiKey);
       } catch (e) {
-        console.error('Gemini TTS yedeğe geçiyor:', e.message);
+        console.error('Gemini TTS hatası, Edge Neural yedeğe geçiyor:', e.message);
       }
     }
+    // Yedek: Yalnızca doğal Edge Neural sesi (robotik Google Translate sesi tamamen kaldırıldı)
     try {
       return await edgeTts(a.text, s.voice);
     } catch (e) {
-      console.error('Edge TTS yedeğe geçiyor:', e.message);
-    }
-    try {
-      return await googleFallbackTts(a.text);
-    } catch (e) {
-      console.error('Google TTS hatası:', e.message);
+      console.error('Edge TTS hatası:', e.message);
       return null;
     }
   })());
