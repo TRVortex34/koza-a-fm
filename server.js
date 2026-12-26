@@ -196,9 +196,11 @@ const JUNK_WORDS = /\b(remix|trap|drill|rap|hiphop|hip-hop|techno|house|dj|beat|
 // Şehir adları tek başına yetmez; mutlaka gerçek halk müziği türü, enstrümanı veya yöre sanatçısı geçmeli
 const STRICT_FOLK_WORDS = /(cura|sipsi|bağlama|baglama|saz|türkü|turku|uzun hava|gurbet havas|bozlak|zeybek|teke zortlat|boğaz havas|bogaz havas|yayla yollar|sabri özdemir|sabri ozdemir|hayri dev|özay gönlüm|ozay gonlum|kadir türen|kadir turen|ramazan güngör|ramazan gungor|talip özkan|talip ozkan|sümer ezgü|sumer ezgu|ferhat erdem|salih urhan|tepeli hasan|uğur önür|ugur onur|hamdi özbay|hamdi ozbay|hisarlı ahmet|hisarli ahmet|neşet ertaş|neset ertas|muharrem ertaş|muharrem ertas|hacı taşan|haci tasan|çekiç ali|cekic ali|mahalli|oyun havas|serenler|kerimoğlu|kerimoglu|harmandalı|harmandali|dirmilcik)/i;
 
+let aiKeyInvalid = false;
+
 async function aiPickBestTrack(query, candidates) {
   const apiKey = (s.geminiKey || process.env.GEMINI_API_KEY || '').trim();
-  if (!apiKey || !candidates.length) return null;
+  if (!apiKey || aiKeyInvalid || !candidates.length) return null;
   try {
     const listText = candidates.map((c, i) =>
       `${i + 1}. Başlık: "${c.title}" | Yükleyen: "${c.uploader || c.channel || '-'}" | Süre: ${Math.round(Number(c.duration) || 0)}sn`
@@ -218,9 +220,15 @@ async function aiPickBestTrack(query, candidates) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
-      signal: AbortSignal.timeout(10000)
+      signal: AbortSignal.timeout(7000)
     });
-    if (!r.ok) return null;
+    if (!r.ok) {
+      if (r.status === 400 || r.status === 401 || r.status === 403) {
+        aiKeyInvalid = true;
+        console.error('Gemini API anahtarı geçersiz (HTTP ' + r.status + '). Yerel halk müziği filtresi kullanılacak.');
+      }
+      return null;
+    }
     const j = await r.json();
     const txt = j?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || '';
     const m = txt.match(/\d+/);
@@ -240,17 +248,17 @@ async function pickFreshSoundCloudUrl(query) {
     const out = await runYtDlp([
       '--flat-playlist',
       '--no-warnings',
-      '--socket-timeout', '10',
+      '--socket-timeout', '8',
       '--dump-json',
-      `scsearch12:${query}`
-    ], 20000);
+      `scsearch6:${query}`
+    ], 15000);
     const items = out.trim().split(/\r?\n/).map(l => {
       try { return JSON.parse(l); } catch { return null; }
     }).filter(Boolean);
 
     const basicClean = items.filter(it => {
       const dur = Number(it.duration) || 0;
-      if (dur > 0 && (dur < 60 || dur > 840)) return false;
+      if (dur > 0 && (dur < 55 || dur > 900)) return false;
       const title = String(it.title || '');
       const uploader = String(it.uploader || it.channel || '');
       const hay = (title + ' ' + uploader).toLowerCase();
@@ -263,7 +271,7 @@ async function pickFreshSoundCloudUrl(query) {
     if (!basicClean.length) return null;
 
     // 1. Öncelik: Yapay Zeka (Gemini) ile gerçek halk müziği seçimi ve denetimi
-    const aiRes = await aiPickBestTrack(query, basicClean.slice(0, 10));
+    const aiRes = await aiPickBestTrack(query, basicClean.slice(0, 6));
     if (aiRes?.rejected) return null;
     if (aiRes?.chosen) {
       const chosen = aiRes.chosen;
@@ -275,7 +283,7 @@ async function pickFreshSoundCloudUrl(query) {
       };
     }
 
-    // 2. Yedek (AI anahtarı yoksa): Sadece gerçek türkü/cura/sanatçı adı geçenleri kabul et (şehir adı tek başına yetmez)
+    // 2. Yedek (AI anahtarı yoksa veya geçersizse): Sadece gerçek türkü/cura/sanatçı adı geçenleri kabul et
     const strict = basicClean.filter(it => {
       const hay = (String(it.title || '') + ' ' + String(it.uploader || it.channel || '')).toLowerCase();
       return STRICT_FOLK_WORDS.test(hay);
@@ -448,19 +456,37 @@ const EXTRA_REGIONAL_POOL = [
   'Neşet Ertaş bozlak uzun hava'
 ];
 
+const FAST_START_QUERIES = [
+  'Sabri Özdemir',
+  'Hayri Dev',
+  'Özay Gönlüm',
+  'Sümer Ezgü',
+  'Uğur Önür',
+  'Ramazan Güngör',
+  'Talip Özkan',
+  'Neşet Ertaş bozlak'
+];
+
 async function seedDefaultSongs() {
   if (seeding) return;
   seeding = true;
-  statusNote = 'Burdur ve Teke Yöresi başlangıç arşivi (10 eser) hazırlanıyor...';
+  statusNote = 'Burdur ve Teke Yöresi başlangıç arşivi hazırlanıyor...';
   broadcast();
   try {
     await ensureYtDlp();
-    const pool = [...DEFAULT_LOCAL_SONGS, ...EXTRA_REGIONAL_POOL];
-    for (let i = pool.length - 1; i > 0; i--) {
+    // İlk 3 aramayı SoundCloud'da kesin ve hızlı bulunan yöre ustalarından rastgele seç ki yayın 10 saniyede başlasın
+    const fastPool = [...FAST_START_QUERIES];
+    for (let i = fastPool.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
-      [pool[i], pool[j]] = [pool[j], pool[i]];
+      [fastPool[i], fastPool[j]] = [fastPool[j], fastPool[i]];
     }
-    const picked = pool.slice(0, 10);
+    const restPool = [...DEFAULT_LOCAL_SONGS, ...EXTRA_REGIONAL_POOL];
+    for (let i = restPool.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [restPool[i], restPool[j]] = [restPool[j], restPool[i]];
+    }
+    const picked = [...fastPool.slice(0, 3), ...restPool.slice(0, 7)];
+
     for (let i = 0; i < picked.length; i++) {
       const q = picked[i];
       if (s.autoPicked.includes(q)) continue;
@@ -1133,6 +1159,7 @@ app.post('/api/admin', auth, async (req, res) => {
         if (k in v && typeof v[k] === typeof s[k]) {
           if (k === 'pass' && !v[k]) continue;
           s[k] = v[k];
+          if (k === 'geminiKey') aiKeyInvalid = false;
         }
       }
       broadcast();
