@@ -602,7 +602,7 @@ music.onerror = () => {
   if (on) $('#status').textContent = 'Ses formatı/bağlantı hatası (kod ' + code + '), yeniden deneniyor...';
 };
 music.onended = () => {
-  if (st.now?.track?.id) {
+  if (!talking && st.now?.track?.id) {
     fetch('/api/ended', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -634,48 +634,52 @@ async function speak(a) {
   $('#ann-text').textContent = a.text || '';
   $('#ann-box').hidden = false;
   $('#status').textContent = 'Canlı Anons / Haber Bülteni Yayında...';
-  const want = level() * (st.duck ?? 0.15);
-  await fade(want);
-  if (Math.abs(music.volume - want) > 0.05) { music.dataset.hold = 1; music.pause(); }
+  music.dataset.hold = 1;
+  music.pause();
+
   try {
     if (st.jingle) {
-      jingle.src = st.jingle;
-      const e = ended(jingle);
-      await jingle.play();
-      await e;
+      music.src = st.jingle;
+      music.volume = level();
+      await new Promise(ok => {
+        const done = () => { music.removeEventListener('ended', done); music.removeEventListener('error', done); ok(); };
+        music.addEventListener('ended', done);
+        music.addEventListener('error', done);
+        music.play().catch(done);
+      });
     } else {
       await playDefaultJingle();
     }
-    const r = await fetch('/api/tts/' + a.id);
-    if (on && r.ok) {
-      const ab = await r.arrayBuffer();
-      try {
-        await playBufferViaCtx(ab, st.vol ?? 1);
-      } catch {
-        voice.src = URL.createObjectURL(new Blob([ab], { type: r.headers.get('content-type') || 'audio/mpeg' }));
-        voice.volume = st.vol ?? 1;
-        const e = ended(voice);
-        await voice.play();
-        await e;
-      }
-    } else if (on && window.speechSynthesis) {
-      for (const part of a.text.match(/[^.!?]+[.!?]*/g) || [a.text]) {
-        if (!on) break;
-        await new Promise(ok => {
-          const u = new SpeechSynthesisUtterance(part);
-          u.lang = 'tr-TR'; u.rate = st.rate || 1; u.volume = st.vol || 1;
-          u.onend = u.onerror = ok;
-          speechSynthesis.speak(u);
-        });
-      }
+
+    if (on) {
+      // Telefonlarda kilitli kalmaması için anonsu doğrudan zaten açık olan ana <audio> kanalından çal
+      music.src = '/api/tts/' + a.id + '?t=' + Date.now();
+      music.volume = Math.min(1, level() * (st.vol ?? 1));
+      await new Promise(ok => {
+        let finished = false;
+        const done = () => {
+          if (finished) return;
+          finished = true;
+          clearTimeout(guard);
+          music.removeEventListener('ended', done);
+          music.removeEventListener('error', done);
+          ok();
+        };
+        const guard = setTimeout(done, 110000);
+        music.addEventListener('ended', done);
+        music.addEventListener('error', done);
+        music.play().catch(done);
+      });
     }
   } catch {}
+
+  delete music.dataset.id;
   delete music.dataset.hold;
   talking = false;
   setTimeout(() => { if (!talking) $('#ann-box').hidden = true; }, 8000);
   $('#status').textContent = on ? 'Canlı yayına bağlısınız' : '';
+  music.volume = level();
   sync();
-  fade(level());
 }
 
 function applyState(data, rttHalf = 0) {
@@ -1037,6 +1041,62 @@ function draw() {
       btn('Yapımcı Reklamını Şimdi Oku', () => { call('ad'); alert('Yapımcı reklamı canlı yayına veriliyor.'); }),
       btn('Yeni Yöre Eseri Bul ve Ekle', async () => { await call('discover'); alert('Yeni yöre eseri sıraya eklendi.'); }),
       btn('10 Başlangıç Eserini Tamamla', () => { call('seed'); alert('Başlangıç arşivi arka planda tamamlanıyor...'); })
+    );
+
+    // Canlı Radyo Kanalına Bağlan (FM / İnternet Yayını)
+    add(el('h3', 'Canlı Radyo Kanalına Bağlan (FM / İnternet)', { style: 'margin-top:18px' }));
+    if (A.relay && A.relay.url) {
+      const activeBox = el('div', '', {
+        style: 'padding:10px 12px;border-radius:10px;background:rgba(40,180,91,0.16);border:1px solid rgba(40,180,91,0.45);margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap'
+      });
+      activeBox.append(
+        el('span', '📻 Şu an bağlı kanal: ' + A.relay.name + (A.relay.freq ? ' (' + A.relay.freq + ')' : '')),
+        btn('Kozağaç FM Arşivine Dön', () => call('relay', 0, { url: '' }), 'btn-danger')
+      );
+      add(activeBox);
+    }
+
+    const rQuery = el('input', '', { type: 'text', placeholder: 'Radyo adı veya FM ara (örn: TRT Türkü, Burdur, Kral FM, 98.4)...' });
+    const rList = el('div', '');
+    const doSearch = async () => {
+      rList.textContent = 'Türkiye radyo kanalları aranıyor...';
+      const r = await fetch('/api/admin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-pass': encodeURIComponent(pass) },
+        body: JSON.stringify({ a: 'search_radio', v: { q: rQuery.value } })
+      });
+      if (!r.ok) { rList.textContent = 'Arama başarısız oldu.'; return; }
+      const d = await r.json();
+      const items = d.radioResults || [];
+      rList.replaceChildren();
+      if (!items.length) {
+        rList.textContent = 'Eşleşen canlı radyo bulunamadı. Farklı bir isim deneyin veya aşağıya direkt yayın linki yapıştırın.';
+        return;
+      }
+      for (const stItem of items) {
+        const rd = el('div', '', { className: 'row' });
+        const info = el('span', stItem.name + (stItem.bitrate ? ' [' + stItem.bitrate + ' kbps]' : ''));
+        rd.append(info, btn('Bağlan', () => call('relay', 0, { name: stItem.name, url: stItem.url, freq: rQuery.value.trim() }), 'btn-primary'));
+        rList.append(rd);
+      }
+    };
+    const rSearchAct = el('div', '', { className: 'row-actions' });
+    rSearchAct.append(
+      btn('Kanal Ara', doSearch, 'btn-primary'),
+      btn('Popüler Türkü Radyoları', () => { rQuery.value = 'türkü'; doSearch(); })
+    );
+    add(rQuery, rSearchAct, rList);
+
+    const mUrl = el('input', '', { type: 'text', placeholder: 'Veya direkt radyo yayın linki (http://... / .mp3 / .aac)' });
+    const mName = el('input', '', { type: 'text', placeholder: 'Kanal adı / Frekans (örn: Burdur FM 98.4)' });
+    add(
+      el('div', 'Direkt Yayın Linki ile Bağlan:', { className: 'hint', style: 'margin-top:12px' }),
+      mUrl,
+      mName,
+      btn('Linkle Canlı Bağlan', () => {
+        if (!mUrl.value.trim()) return alert('Lütfen geçerli bir radyo yayın linki girin.');
+        call('relay', 0, { url: mUrl.value.trim(), name: mName.value.trim() || 'Canlı Radyo' });
+      })
     );
   }
 
