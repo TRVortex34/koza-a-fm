@@ -191,8 +191,49 @@ async function getYouTubeTitle(url) {
   return '';
 }
 
-const JUNK_WORDS = /\b(remix|trap|drill|rap|hiphop|hip-hop|techno|house|dj|beat|type beat|phonk|nightcore|slowed|reverb|karaoke|podcast|haber|reklam|mixtape|club|edm|dubstep|lo-fi|lofi|tiktok)\b/i;
-const FOLK_WORDS = /(cura|sipsi|bağlama|baglama|türkü|turku|uzun hava|gurbet|bozlak|zeybek|teke|burdur|çavdır|cavdir|kozağaç|kozagac|dirmil|gölhisar|golhisar|altınyayla|altinyayla|fethiye|denizli|acıpayam|acipayam|muğla|mugla|ege|yayla|boğaz|bogaz|sabri|özdemir|ozdemir|hayri dev|özay|ozay|kadir türen|kadir turen|ramazan güngör|ramazan gungor|talip özkan|talip ozkan|sümer ezgü|sumer ezgu|ferhat erdem|salih urhan|tepeli hasan|uğur önür|ugur onur|hamdi özbay|hamdi ozbay|hisarlı|hisarli|neşet|neset|muharrem|hacı taşan|haci tasan|çekiç ali|cekic ali|mahalli|yöresi|yoresi|oyun havası|oyun havasi|serenler|kerimoğlu|kerimoglu|harmandalı|harmandali)/i;
+const JUNK_WORDS = /\b(remix|trap|drill|rap|hiphop|hip-hop|techno|house|dj|beat|type beat|phonk|nightcore|slowed|reverb|karaoke|podcast|haber|reklam|mixtape|club|edm|dubstep|lo-fi|lofi|tiktok|sehabe|norm ender|ceza|sagopa|ezhel|uzi|lvbel|c5|çakal|cakal|reynmen|gazapizm|no\.1|hidra|allame|contra|massaka|şanışer|saniser|konser|concert|live at|freestyle|diss|feat|ft\.|pop|rock|metal|standup)\b/i;
+
+// Şehir adları tek başına yetmez; mutlaka gerçek halk müziği türü, enstrümanı veya yöre sanatçısı geçmeli
+const STRICT_FOLK_WORDS = /(cura|sipsi|bağlama|baglama|saz|türkü|turku|uzun hava|gurbet havas|bozlak|zeybek|teke zortlat|boğaz havas|bogaz havas|yayla yollar|sabri özdemir|sabri ozdemir|hayri dev|özay gönlüm|ozay gonlum|kadir türen|kadir turen|ramazan güngör|ramazan gungor|talip özkan|talip ozkan|sümer ezgü|sumer ezgu|ferhat erdem|salih urhan|tepeli hasan|uğur önür|ugur onur|hamdi özbay|hamdi ozbay|hisarlı ahmet|hisarli ahmet|neşet ertaş|neset ertas|muharrem ertaş|muharrem ertas|hacı taşan|haci tasan|çekiç ali|cekic ali|mahalli|oyun havas|serenler|kerimoğlu|kerimoglu|harmandalı|harmandali|dirmilcik)/i;
+
+async function aiPickBestTrack(query, candidates) {
+  const apiKey = (s.geminiKey || process.env.GEMINI_API_KEY || '').trim();
+  if (!apiKey || !candidates.length) return null;
+  try {
+    const listText = candidates.map((c, i) =>
+      `${i + 1}. Başlık: "${c.title}" | Yükleyen: "${c.uploader || c.channel || '-'}" | Süre: ${Math.round(Number(c.duration) || 0)}sn`
+    ).join('\n');
+
+    const prompt =
+      `Sen Kozağaç FM (Burdur, Çavdır, Kozağaç, Teke ve Ege Yöresi halk müziği radyosu) yapay zeka müzik direktörüsün.\n` +
+      `Aranan ifade: "${query}"\n` +
+      `Aşağıdaki SoundCloud sonuçlarından SADECE gerçek yöresel Türk halk müziği (cura, sipsi, bağlama, gurbet havası, uzun hava, türkü, zeybek, bozlak) olan EN UYGUN 1 tanesini seç.\n` +
+      `KESİN KURALLAR:\n` +
+      `- Rap, pop, konser kaydı (örn. "Sehabe at Muğla Fethiye"), remix, DJ, sohbet veya halk müziği olmayan hiçbir kaydı SEÇME.\n` +
+      `- Hiçbiri gerçek halk müziği/türkü/cura değilse sadece 0 yaz.\n` +
+      `- Sadece seçtiğin tek bir sayıyı yaz (örnek: 2 veya 0). Başka hiçbir kelime yazma.\n\n` +
+      listText;
+
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
+      signal: AbortSignal.timeout(10000)
+    });
+    if (!r.ok) return null;
+    const j = await r.json();
+    const txt = j?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || '';
+    const m = txt.match(/\d+/);
+    if (!m) return null;
+    const idx = parseInt(m[0], 10);
+    if (idx === 0) return { rejected: true };
+    if (idx >= 1 && idx <= candidates.length) return { chosen: candidates[idx - 1] };
+    return null;
+  } catch (e) {
+    console.error('AI parça doğrulama hatası:', e.message);
+    return null;
+  }
+}
 
 async function pickFreshSoundCloudUrl(query) {
   try {
@@ -207,32 +248,42 @@ async function pickFreshSoundCloudUrl(query) {
       try { return JSON.parse(l); } catch { return null; }
     }).filter(Boolean);
 
-    const qTokens = query.toLowerCase().split(/\s+/).filter(w => w.length >= 3);
-
-    const fresh = items.filter(it => {
+    const basicClean = items.filter(it => {
       const dur = Number(it.duration) || 0;
       if (dur > 0 && (dur < 60 || dur > 840)) return false;
       const title = String(it.title || '');
       const uploader = String(it.uploader || it.channel || '');
       const hay = (title + ' ' + uploader).toLowerCase();
-
-      // Alakasız rap, remix, dj, podcast vb. kayıtları kesinlikle ele
       if (JUNK_WORDS.test(hay)) return false;
-
-      // Başlık veya kanal adı mutlaka yöresel/halk müziği anahtar kelimesi veya aranan sanatçıyı içermeli
-      const hasFolk = FOLK_WORDS.test(hay);
-      const tokenHits = qTokens.filter(tk => hay.includes(tk)).length;
-      if (!hasFolk && tokenHits < 2) return false;
-
       const norm = normTitle(title);
       if (norm && s.tracks.some(t => normTitle(t.title) === norm)) return false;
       return Boolean(it.url || it.webpage_url);
     });
 
-    if (!fresh.length) return null;
-    // Beğenilen / popüler olanları öne almak için dinlenme veya beğeni sayısına göre sırala, ilk 3'ten seç
-    fresh.sort((a, b) => (Number(b.view_count || b.like_count || 0)) - (Number(a.view_count || a.like_count || 0)));
-    const chosen = fresh[Math.floor(Math.random() * Math.min(3, fresh.length))];
+    if (!basicClean.length) return null;
+
+    // 1. Öncelik: Yapay Zeka (Gemini) ile gerçek halk müziği seçimi ve denetimi
+    const aiRes = await aiPickBestTrack(query, basicClean.slice(0, 10));
+    if (aiRes?.rejected) return null;
+    if (aiRes?.chosen) {
+      const chosen = aiRes.chosen;
+      return {
+        url: chosen.webpage_url || chosen.url,
+        title: chosen.title || '',
+        artist: chosen.uploader || chosen.channel || '',
+        dur: Math.round(Number(chosen.duration) || 0)
+      };
+    }
+
+    // 2. Yedek (AI anahtarı yoksa): Sadece gerçek türkü/cura/sanatçı adı geçenleri kabul et (şehir adı tek başına yetmez)
+    const strict = basicClean.filter(it => {
+      const hay = (String(it.title || '') + ' ' + String(it.uploader || it.channel || '')).toLowerCase();
+      return STRICT_FOLK_WORDS.test(hay);
+    });
+    if (!strict.length) return null;
+
+    strict.sort((a, b) => (Number(b.view_count || b.like_count || 0)) - (Number(a.view_count || a.like_count || 0)));
+    const chosen = strict[Math.floor(Math.random() * Math.min(3, strict.length))];
     return {
       url: chosen.webpage_url || chosen.url,
       title: chosen.title || '',
